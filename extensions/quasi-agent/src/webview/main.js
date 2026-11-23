@@ -21,6 +21,7 @@
 	let approvalCards = new Map();
 	let assistantContainers = new Map();
 	let changeCards = new Map();
+	let commandCards = new Map();
 
 	const MD_MAX_DEPTH = 8;
 	const MD_MAX_NODES = 20000;
@@ -120,8 +121,27 @@
 				return typeof message.name === 'string' && typeof message.summary === 'string' && typeof message.isError === 'boolean';
 			case 'approvalRequest':
 				return typeof message.id === 'string' && typeof message.toolName === 'string' && typeof message.detail === 'string'
-					&& (message.reason === 'sensitive-file' || message.reason === 'outside-workspace' || message.reason === 'protected-path' || message.reason === 'delete' || message.reason === 'bulk-change' || message.reason === 'destructive-write')
+					&& (message.reason === 'sensitive-file' || message.reason === 'outside-workspace' || message.reason === 'protected-path' || message.reason === 'delete' || message.reason === 'bulk-change' || message.reason === 'destructive-write' || message.reason === 'command')
+					&& (message.commandDisplay === undefined || typeof message.commandDisplay === 'string')
+					&& (message.cwdDisplay === undefined || typeof message.cwdDisplay === 'string')
+					&& (message.shellLabel === undefined || typeof message.shellLabel === 'string')
+					&& (message.warnings === undefined || isWarnings(message.warnings))
+					&& (message.envDisplay === undefined || isStringArray(message.envDisplay))
 					&& (message.diff === undefined || (typeof message.diff === 'string' && message.diff.length <= 20000));
+			case 'commandStart':
+				return typeof message.id === 'string' && message.id.length > 0
+					&& typeof message.commandDisplay === 'string'
+					&& typeof message.cwdDisplay === 'string'
+					&& typeof message.shellLabel === 'string'
+					&& isWarnings(message.warnings) && isStringArray(message.envDisplay);
+			case 'commandResult':
+				return typeof message.id === 'string' && message.id.length > 0
+					&& (message.exitCode === null || typeof message.exitCode === 'number')
+					&& typeof message.durationMs === 'number'
+					&& typeof message.output === 'string'
+					&& typeof message.truncated === 'boolean'
+					&& typeof message.timedOut === 'boolean'
+					&& typeof message.cancelled === 'boolean';
 			case 'approvalResolved':
 				return typeof message.id === 'string' && typeof message.approved === 'boolean';
 			case 'change':
@@ -143,6 +163,19 @@
 			default:
 				return false;
 		}
+	}
+
+	function isWarnings(value) {
+		const allowed = ['control', 'newline', 'tab', 'non-ascii', 'bidi', 'zero-width'];
+		return Array.isArray(value) && value.every(function (entry) {
+			return allowed.indexOf(entry) !== -1;
+		});
+	}
+
+	function isStringArray(value) {
+		return Array.isArray(value) && value.every(function (entry) {
+			return typeof entry === 'string';
+		});
 	}
 
 	function el(tag, className) {
@@ -506,6 +539,103 @@
 		scrollToBottom();
 	}
 
+	function appendExpandablePre(parent, className, value, expandLabel) {
+		const pre = el('pre', className);
+		pre.textContent = value;
+		parent.appendChild(pre);
+		if (value.length > 300 || value.split('\n').length > 6) {
+			pre.classList.add('collapsed');
+			const toggle = el('button', 'command-expand');
+			toggle.type = 'button';
+			toggle.textContent = expandLabel || 'Show full command';
+			toggle.addEventListener('click', function () {
+				const collapsed = pre.classList.toggle('collapsed');
+				toggle.textContent = collapsed ? (expandLabel || 'Show full command') : 'Show less';
+			});
+			parent.appendChild(toggle);
+		}
+		return pre;
+	}
+
+	function renderWarningBadges(parent, warnings) {
+		if (!Array.isArray(warnings) || warnings.length === 0) {
+			return;
+		}
+		const badge = el('div', 'command-badge');
+		badge.textContent = 'Visible characters: ' + warnings.join(', ');
+		parent.appendChild(badge);
+	}
+
+	function renderCommandDetails(parent, commandDisplay, cwdDisplay, shellLabel, warnings, envDisplay) {
+		appendExpandablePre(parent, 'command-block', commandDisplay);
+		const meta = el('div', 'command-meta');
+		meta.textContent = 'cwd: ' + (cwdDisplay || '.') + ' · shell: ' + (shellLabel || 'unknown');
+		parent.appendChild(meta);
+		renderWarningBadges(parent, warnings);
+		if (Array.isArray(envDisplay) && envDisplay.length > 0) {
+			const env = el('pre', 'command-env');
+			env.textContent = 'Environment overrides:\n' + envDisplay.join('\n');
+			parent.appendChild(env);
+		}
+		const provider = el('div', 'command-provider');
+		provider.textContent = 'Output will be sent to the model provider.';
+		parent.appendChild(provider);
+	}
+
+	function showCommandStart(message) {
+		const card = el('div', 'entry command');
+		const title = el('div', 'command-title');
+		title.textContent = 'Command';
+		card.appendChild(title);
+		renderCommandDetails(card, message.commandDisplay, message.cwdDisplay, message.shellLabel, message.warnings, message.envDisplay);
+		const status = el('div', 'command-status');
+		status.textContent = 'Running…';
+		card.appendChild(status);
+		const outputSlot = el('div', 'command-output-slot');
+		card.appendChild(outputSlot);
+		commandCards.set(message.id, { card: card, status: status, outputSlot: outputSlot });
+		messagesEl.appendChild(card);
+		scrollToBottom();
+	}
+
+	function showCommandResult(message) {
+		const entry = commandCards.get(message.id);
+		let card = entry && entry.card;
+		let status;
+		let outputSlot;
+		if (card) {
+			status = entry.status;
+			outputSlot = entry.outputSlot;
+		} else {
+			card = el('div', 'entry command');
+			const title = el('div', 'command-title');
+			title.textContent = 'Command result';
+			card.appendChild(title);
+			status = el('div', 'command-status');
+			card.appendChild(status);
+			outputSlot = el('div', 'command-output-slot');
+			card.appendChild(outputSlot);
+			messagesEl.appendChild(card);
+		}
+		const failed = message.cancelled || message.timedOut || message.exitCode !== 0;
+		card.classList.toggle('command-error', !!failed);
+		status.textContent = message.cancelled
+			? 'Cancelled'
+			: message.timedOut
+				? 'Timed out'
+				: 'Exit code ' + (message.exitCode === null ? 'none' : message.exitCode) + ' · ' + Math.round(message.durationMs) + 'ms';
+		const details = el('details', 'command-output');
+		const summary = el('summary');
+		summary.textContent = 'Output (' + message.output.length + ' characters' + (message.truncated ? ', truncated' : '') + ')';
+		details.appendChild(summary);
+		const pre = el('pre');
+		pre.textContent = message.output.length > 0 ? message.output : '[no output]';
+		details.appendChild(pre);
+		outputSlot.textContent = '';
+		outputSlot.appendChild(details);
+		scrollToBottom();
+	}
+
 	function showApproval(request) {
 		const card = el('div', 'entry approval');
 		const titles = {
@@ -514,14 +644,19 @@
 			'protected-path': 'protected file',
 			'delete': 'delete file',
 			'bulk-change': 'many file changes',
-			'destructive-write': 'large replacement'
+			'destructive-write': 'large replacement',
+			'command': 'run command'
 		};
 		const title = el('div', 'approval-title');
 		title.textContent = 'Approval required: ' + (titles[request.reason] || 'action');
 		card.appendChild(title);
-		const detail = el('pre', 'approval-detail');
-		detail.textContent = request.detail + '\nTool: ' + request.toolName;
-		card.appendChild(detail);
+		if (request.reason === 'command' && typeof request.commandDisplay === 'string') {
+			renderCommandDetails(card, request.commandDisplay, request.cwdDisplay, request.shellLabel, request.warnings, request.envDisplay);
+		} else {
+			const detail = el('pre', 'approval-detail');
+			detail.textContent = request.detail + '\nTool: ' + request.toolName;
+			card.appendChild(detail);
+		}
 		if (typeof request.diff === 'string' && request.diff.length > 0) {
 			renderDiff(card, request.diff);
 		}
@@ -638,6 +773,12 @@
 			case 'approvalResolved':
 				resolveApproval(message.id, message.approved);
 				break;
+			case 'commandStart':
+				showCommandStart(message);
+				break;
+			case 'commandResult':
+				showCommandResult(message);
+				break;
 			case 'change':
 				renderChange(message);
 				break;
@@ -670,6 +811,7 @@
 				approvalCards = new Map();
 				assistantContainers = new Map();
 				changeCards = new Map();
+				commandCards = new Map();
 				lastToolEl = null;
 				revertAllBtn.hidden = true;
 				clearError();

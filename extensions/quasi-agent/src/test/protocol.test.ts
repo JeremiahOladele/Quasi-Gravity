@@ -163,3 +163,35 @@ describe('editing and undo protocol frames', () => {
 		assert.strictEqual(parseHostToWebview({ ...frame, reason: 'weird' }), undefined);
 	});
 });
+
+describe('M4 command protocol frames', () => {
+	it('parses a command approval card with visible command metadata', () => {
+		const frame = {
+			type: 'approvalRequest', id: 'a1', toolName: 'run_command', reason: 'command', detail: 'Run this command in the workspace root.',
+			commandDisplay: 'git status\\nrm x', cwdDisplay: '.', shellLabel: 'POSIX sh',
+			warnings: ['newline'], envDisplay: ['GIT_PAGER=cat']
+		};
+		assert.deepStrictEqual(parseHostToWebview(frame), frame);
+	});
+
+	it('rejects unknown command warnings and malformed metadata', () => {
+		const base = { type: 'approvalRequest', id: 'a1', toolName: 'run_command', reason: 'command', detail: 'd', commandDisplay: 'x', cwdDisplay: '.', shellLabel: 'sh' };
+		assert.strictEqual(parseHostToWebview({ ...base, warnings: ['nope'] }), undefined);
+		assert.strictEqual(parseHostToWebview({ ...base, warnings: 'newline' }), undefined);
+		assert.strictEqual(parseHostToWebview({ ...base, envDisplay: [1] }), undefined);
+	});
+
+	it('parses command start and result frames', () => {
+		const start = { type: 'commandStart', id: 'c1', commandDisplay: 'git status', cwdDisplay: '.', shellLabel: 'POSIX sh', warnings: [], envDisplay: [] };
+		assert.deepStrictEqual(parseHostToWebview(start), start);
+		assert.strictEqual(parseHostToWebview({ ...start, id: '' }), undefined);
+		assert.strictEqual(parseHostToWebview({ ...start, warnings: ['weird'] }), undefined);
+
+		const result = { type: 'commandResult', id: 'c1', exitCode: 0, durationMs: 12, output: 'ok', truncated: false, timedOut: false, cancelled: false };
+		assert.deepStrictEqual(parseHostToWebview(result), result);
+		assert.deepStrictEqual(parseHostToWebview({ ...result, exitCode: null }), { ...result, exitCode: null });
+		assert.strictEqual(parseHostToWebview({ ...result, exitCode: 1.5 }), undefined);
+		assert.strictEqual(parseHostToWebview({ ...result, output: 'x'.repeat(100_001) }), undefined);
+		assert.strictEqual(parseHostToWebview({ ...result, cancelled: 'no' }), undefined);
+	});
+});

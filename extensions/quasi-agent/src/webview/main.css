@@ -371,3 +371,86 @@ details.entry.tool pre {
 .entry.change.reverted {
 	opacity: 0.65;
 }
+
+.entry.command {
+	border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+	border-radius: 4px;
+	padding: 6px 8px;
+}
+
+.entry.command .command-title {
+	font-weight: 600;
+	margin-bottom: 2px;
+}
+
+.entry.command .command-block,
+.entry.approval .command-block {
+	margin: 4px 0;
+	padding: 6px 8px;
+	background: var(--vscode-textCodeBlock-background);
+	font-family: var(--vscode-editor-font-family, monospace);
+	font-size: 0.9em;
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.entry.command .command-block.collapsed,
+.entry.approval .command-block.collapsed {
+	max-height: 8em;
+	overflow: hidden;
+}
+
+.entry.command .command-expand,
+.entry.approval .command-expand {
+	margin-bottom: 4px;
+}
+
+.entry.command .command-meta,
+.entry.command .command-provider,
+.entry.command .command-status,
+.entry.command .command-note {
+	font-size: 0.9em;
+	opacity: 0.85;
+	margin-top: 2px;
+}
+
+.entry.command .command-env,
+.entry.approval .command-env {
+	margin: 4px 0;
+	padding: 4px 6px;
+	background: var(--vscode-textCodeBlock-background);
+	font-family: var(--vscode-editor-font-family, monospace);
+	font-size: 0.85em;
+	opacity: 0.9;
+}
+
+.command-badge {
+	display: inline-block;
+	margin: 4px 0;
+	padding: 2px 6px;
+	border-radius: 3px;
+	background: var(--vscode-inputValidation-warningBackground, rgba(255, 200, 0, 0.18));
+	color: var(--vscode-inputValidation-warningForeground, inherit);
+	font-size: 0.85em;
+}
+
+.entry.command.command-error .command-status {
+	color: var(--vscode-errorForeground, #f85149);
+}
+
+.entry.command .command-output summary {
+	cursor: pointer;
+	font-size: 0.9em;
+}
+
+.entry.command .command-output pre {
+	margin: 4px 0 0;
+	padding: 6px 8px;
+	max-height: 320px;
+	overflow: auto;
+	background: var(--vscode-textCodeBlock-background);
+	font-family: var(--vscode-editor-font-family, monospace);
+	font-size: 0.9em;
+	white-space: pre-wrap;
+	word-break: break-word;
+}

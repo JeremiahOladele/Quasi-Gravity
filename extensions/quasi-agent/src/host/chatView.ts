@@ -11,16 +11,20 @@ import { dropEmptyAssistant } from '../core/messages';
 import { ActiveProviderInfo, ChatMessage, ProvidersApiV1 } from '../core/providerApi';
 import { buildSystemPrompt } from '../core/prompt';
 import { parseWebviewToHost } from '../core/protocol';
+import { toVisibleOutput } from '../core/tools/commandDisplay';
+import { CommandDisplayInfo, CommandResultInfo, createCommandTool } from '../core/tools/commandTool';
 import { BulkChangeGuard } from '../core/tools/bulkGuard';
 import { ToolDef } from '../core/tools/registry';
 import { UndoBook, planRevert } from '../core/tools/undo';
+import { readAllowedCommands } from './agentSettings';
 import { WebviewApprovalBroker } from './approvals';
+import { DesktopCommandRunner } from './commandRunner';
 import { DiffContentProvider } from './diffProvider';
 import { AppliedChange, createEditTools } from './editTools';
 import { FileWriter, readCurrentText } from './fileWriter';
 import { getProvidersApi } from './providerApi';
 import { createReadTools } from './toolsFs';
-import { detectShell, osName, resolveWorkspaceContext, today } from './workspace';
+import { osName, resolveWorkspaceContext, today } from './workspace';
 
 type DisplayEntry =
 	| { kind: 'user'; text: string }
@@ -63,7 +67,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 	private readonly guard = new BulkChangeGuard();
 	private readonly diffProvider = new DiffContentProvider();
 	private readonly writer = new FileWriter();
+	private readonly commandRunner = new DesktopCommandRunner();
 	private firstWriteNoticed = false;
+	private firstCommandNoticed = false;
 	private lastRootPath: string | undefined;
 
 	constructor(private readonly extensionUri: vscode.Uri) {
@@ -97,6 +103,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.undo.clear();
 		this.guard.reset();
 		this.diffProvider.clear();
+		this.firstCommandNoticed = false;
 		this.post({ type: 'cleared' });
 		this.post({ type: 'undoState', canRevertAll: false });
 		this.postState();
@@ -107,6 +114,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.abort?.abort();
 		this.abort = undefined;
 		this.approvals.cancelAll();
+		this.commandRunner.cancelAll();
 		this.clearViewDisposables();
 	}
 
@@ -213,6 +221,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 			this.undo.clear();
 			this.guard.reset();
 			this.diffProvider.clear();
+			this.firstCommandNoticed = false;
 			this.post({ type: 'undoState', canRevertAll: false });
 		}
 		this.postState();
@@ -232,6 +241,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.noteProviderSwitch(active);
 
 		const workspace = resolveWorkspaceContext();
+		const generation = ++this.generation;
 		const rootTools: ToolDef[] = workspace.rootUri ? [
 			...(workspace.capabilities.has('fs.read') ? createReadTools(workspace.rootUri) : []),
 			...(workspace.capabilities.has('fs.write') ? createEditTools({
@@ -242,7 +252,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 				broker: this.approvals,
 				getDefaults: () => this.api?.getSafetyDefaults(),
 				onApplied: change => this.onChange(change)
-			}) : [])
+			}) : []),
+			...(workspace.capabilities.has('exec') && workspace.rootPath ? [createCommandTool({
+				rootPath: workspace.rootPath,
+				shellLabel: this.commandRunner.shell.label,
+				runner: this.commandRunner,
+				approver: this.approvals,
+				getPermission: () => this.api?.getSafetyDefaults().permissions.askBeforeTerminal ?? 'always',
+				getAllowlist: () => readAllowedCommands(),
+				onStart: info => {
+					if (generation === this.generation) {
+						this.onCommandStart(info);
+					}
+				},
+				onResult: (id, result) => {
+					if (generation === this.generation) {
+						this.onCommandResult(id, result);
+					}
+				}
+			})] : [])
 		] : [];
 		const refused = this.refusedModels.has(`${active.providerId}:${active.model}`);
 		const toolSupport = refused ? 'unsupported' as const : active.capabilityStates.tools;
@@ -260,7 +288,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		const systemPrompt = buildSystemPrompt({
 			date: today(),
 			os: osName(),
-			shell: detectShell(),
+			shell: this.commandRunner.shell.label,
 			workspaceName: workspace.rootName ?? 'workspace',
 			tools: tools.map(tool => tool.name),
 			toolsDisabledReason
@@ -274,7 +302,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.lastToolEntry = undefined;
 		this.postHistory();
 
-		const generation = ++this.generation;
 		const controller = new AbortController();
 		this.abort = controller;
 		this.setStreaming(true);
@@ -429,6 +456,35 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.post({ type: 'toolResult', name, summary, isError });
 	}
 
+	private onCommandStart(info: CommandDisplayInfo): void {
+		this.post({
+			type: 'commandStart',
+			id: info.id,
+			commandDisplay: info.commandDisplay,
+			cwdDisplay: info.cwdDisplay,
+			shellLabel: info.shellLabel,
+			warnings: info.warnings,
+			envDisplay: info.envDisplay
+		});
+		if (!this.firstCommandNoticed) {
+			this.firstCommandNoticed = true;
+			this.onNotice('Commands can change files in ways Revert cannot undo. For important projects, commit first.');
+		}
+	}
+
+	private onCommandResult(id: string, result: CommandResultInfo): void {
+		this.post({
+			type: 'commandResult',
+			id,
+			exitCode: result.exitCode,
+			durationMs: result.durationMs,
+			output: toVisibleOutput(result.output),
+			truncated: result.truncated,
+			timedOut: result.timedOut,
+			cancelled: result.cancelled
+		});
+	}
+
 	private onNotice(text: string): void {
 		this.entries.push({ kind: 'notice', text });
 		this.post({ type: 'notice', text });
@@ -540,6 +596,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 	dispose(): void {
 		this.stopInternal();
 		this.clearMarkdownTimer();
+		this.commandRunner.dispose();
 		this.diffProvider.dispose();
 	}
 
@@ -547,6 +604,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.abort?.abort();
 		this.abort = undefined;
 		this.approvals.cancelAll();
+		this.commandRunner.cancelAll();
 		if (this.streaming) {
 			this.setStreaming(false);
 		}

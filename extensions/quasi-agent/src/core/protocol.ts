@@ -37,7 +37,9 @@ export type HostToWebview =
 	| { readonly type: 'assistantError'; readonly kind: HostErrorKind; readonly message: string }
 	| { readonly type: 'toolCall'; readonly name: string; readonly arguments: string }
 	| { readonly type: 'toolResult'; readonly name: string; readonly summary: string; readonly isError: boolean }
-	| { readonly type: 'approvalRequest'; readonly id: string; readonly toolName: string; readonly reason: ApprovalReason; readonly detail: string; readonly diff?: string }
+	| { readonly type: 'approvalRequest'; readonly id: string; readonly toolName: string; readonly reason: ApprovalReason; readonly detail: string; readonly diff?: string; readonly commandDisplay?: string; readonly cwdDisplay?: string; readonly shellLabel?: string; readonly warnings?: ReadonlyArray<string>; readonly envDisplay?: ReadonlyArray<string> }
+	| { readonly type: 'commandStart'; readonly id: string; readonly commandDisplay: string; readonly cwdDisplay: string; readonly shellLabel: string; readonly warnings: ReadonlyArray<string>; readonly envDisplay: ReadonlyArray<string> }
+	| { readonly type: 'commandResult'; readonly id: string; readonly exitCode: number | null; readonly durationMs: number; readonly output: string; readonly truncated: boolean; readonly timedOut: boolean; readonly cancelled: boolean }
 	| { readonly type: 'approvalResolved'; readonly id: string; readonly approved: boolean }
 	| { readonly type: 'change'; readonly id: string; readonly path: string; readonly summary: string; readonly diff: string; readonly diffTruncated: boolean; readonly canRevert: boolean }
 	| { readonly type: 'changeReverted'; readonly id: string }
@@ -47,7 +49,7 @@ export type HostToWebview =
 	| { readonly type: 'cleared' }
 	| { readonly type: 'busy'; readonly value: boolean };
 
-export type ApprovalReason = 'sensitive-file' | 'outside-workspace' | 'protected-path' | 'delete' | 'bulk-change' | 'destructive-write';
+export type ApprovalReason = 'sensitive-file' | 'outside-workspace' | 'protected-path' | 'delete' | 'bulk-change' | 'destructive-write' | 'command';
 
 function isObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -55,6 +57,36 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function isBoundedString(value: unknown): value is string {
 	return typeof value === 'string' && value.length <= MAX_TEXT_LENGTH;
+}
+
+const COMMAND_WARNINGS: ReadonlySet<string> = new Set(['control', 'newline', 'tab', 'non-ascii', 'bidi', 'zero-width']);
+
+function parseWarnings(value: unknown): string[] | undefined {
+	if (!Array.isArray(value)) {
+		return undefined;
+	}
+	const out: string[] = [];
+	for (const entry of value) {
+		if (typeof entry !== 'string' || !COMMAND_WARNINGS.has(entry)) {
+			return undefined;
+		}
+		out.push(entry);
+	}
+	return out;
+}
+
+function parseStringArray(value: unknown): string[] | undefined {
+	if (!Array.isArray(value)) {
+		return undefined;
+	}
+	const out: string[] = [];
+	for (const entry of value) {
+		if (!isBoundedString(entry)) {
+			return undefined;
+		}
+		out.push(entry);
+	}
+	return out;
 }
 
 export function parseWebviewToHost(raw: unknown): WebviewToHost | undefined {
@@ -204,7 +236,7 @@ export function parseHostToWebview(raw: unknown): HostToWebview | undefined {
 			}
 			return undefined;
 		case 'approvalRequest': {
-			const reasons: ReadonlyArray<ApprovalReason> = ['sensitive-file', 'outside-workspace', 'protected-path', 'delete', 'bulk-change', 'destructive-write'];
+			const reasons: ReadonlyArray<ApprovalReason> = ['sensitive-file', 'outside-workspace', 'protected-path', 'delete', 'bulk-change', 'destructive-write', 'command'];
 			if (typeof raw.id === 'string' && raw.id.length > 0 && raw.id.length <= 200
 				&& isBoundedString(raw.toolName)
 				&& typeof raw.reason === 'string' && (reasons as ReadonlyArray<string>).includes(raw.reason)
@@ -216,7 +248,49 @@ export function parseHostToWebview(raw: unknown): HostToWebview | undefined {
 					}
 					diff = raw.diff;
 				}
-				return { type: 'approvalRequest', id: raw.id, toolName: raw.toolName, reason: raw.reason as ApprovalReason, detail: raw.detail, ...(diff !== undefined ? { diff } : {}) };
+				const commandDisplay = raw.commandDisplay === undefined ? undefined : (isBoundedString(raw.commandDisplay) ? raw.commandDisplay : undefined);
+				const cwdDisplay = raw.cwdDisplay === undefined ? undefined : (isBoundedString(raw.cwdDisplay) ? raw.cwdDisplay : undefined);
+				const shellLabel = raw.shellLabel === undefined ? undefined : (isBoundedString(raw.shellLabel) ? raw.shellLabel : undefined);
+				const warnings = raw.warnings === undefined ? undefined : parseWarnings(raw.warnings);
+				const envDisplay = raw.envDisplay === undefined ? undefined : parseStringArray(raw.envDisplay);
+				if ((raw.commandDisplay !== undefined && commandDisplay === undefined)
+					|| (raw.warnings !== undefined && warnings === undefined)
+					|| (raw.envDisplay !== undefined && envDisplay === undefined)) {
+					return undefined;
+				}
+				return {
+					type: 'approvalRequest', id: raw.id, toolName: raw.toolName, reason: raw.reason as ApprovalReason, detail: raw.detail,
+					...(diff !== undefined ? { diff } : {}),
+					...(commandDisplay !== undefined ? { commandDisplay } : {}),
+					...(cwdDisplay !== undefined ? { cwdDisplay } : {}),
+					...(shellLabel !== undefined ? { shellLabel } : {}),
+					...(warnings !== undefined ? { warnings } : {}),
+					...(envDisplay !== undefined ? { envDisplay } : {})
+				};
+			}
+			return undefined;
+		}
+		case 'commandStart': {
+			const warnings = parseWarnings(raw.warnings);
+			const envDisplay = parseStringArray(raw.envDisplay);
+			if (typeof raw.id === 'string' && raw.id.length > 0 && raw.id.length <= MAX_ID_LENGTH
+				&& isBoundedString(raw.commandDisplay)
+				&& isBoundedString(raw.cwdDisplay)
+				&& isBoundedString(raw.shellLabel)
+				&& warnings !== undefined && envDisplay !== undefined) {
+				return { type: 'commandStart', id: raw.id, commandDisplay: raw.commandDisplay, cwdDisplay: raw.cwdDisplay, shellLabel: raw.shellLabel, warnings, envDisplay };
+			}
+			return undefined;
+		}
+		case 'commandResult': {
+			if (typeof raw.id === 'string' && raw.id.length > 0 && raw.id.length <= MAX_ID_LENGTH
+				&& (raw.exitCode === null || (typeof raw.exitCode === 'number' && Number.isInteger(raw.exitCode)))
+				&& typeof raw.durationMs === 'number' && Number.isFinite(raw.durationMs) && raw.durationMs >= 0
+				&& isBoundedString(raw.output)
+				&& typeof raw.truncated === 'boolean'
+				&& typeof raw.timedOut === 'boolean'
+				&& typeof raw.cancelled === 'boolean') {
+				return { type: 'commandResult', id: raw.id, exitCode: raw.exitCode as number | null, durationMs: raw.durationMs, output: raw.output, truncated: raw.truncated, timedOut: raw.timedOut, cancelled: raw.cancelled };
 			}
 			return undefined;
 		}

@@ -37,6 +37,21 @@ describe('buildSystemPrompt', () => {
 		assert.ok(text.toLowerCase().includes('untrusted'));
 	});
 
+	it('adds terminal rules when run_command is offered', () => {
+		const text = buildSystemPrompt({
+			date: 'd', os: 'linux', shell: 'POSIX sh', workspaceName: 'w',
+			tools: ['read_file', 'run_command']
+		});
+		assert.ok(text.includes('workspace root'));
+		assert.ok(text.includes('edit_file'));
+		assert.ok(text.includes('write_file'));
+		assert.ok(text.includes('Revert all'));
+		assert.ok(text.includes('non-interactive'));
+		assert.ok(text.toLowerCase().includes('background'));
+		assert.ok(text.includes('model provider'));
+		assert.ok(text.includes('untrusted'));
+	});
+
 	it('states plain chat when no tools are offered', () => {
 		const text = buildSystemPrompt({ date: 'd', os: 'o', shell: 's', workspaceName: 'w', tools: [] });
 		assert.ok(text.includes('plain chat'));
