@@ -3,14 +3,12 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { clampTimeout, CommandRunner } from '../commandRunner';
+import { clampTimeout, CommandRunner, MAX_COMMAND_OUTPUT_CHARS } from '../commandRunner';
 import { TerminalPermission } from '../providerApi';
 import { CommandWarning, analyzeCommandText } from './commandDisplay';
 import { prepareCommand, shouldPrompt } from './commandPolicy';
 import { JsonSchema, ToolDef, ToolResult } from './registry';
 import { sanitizeCommandOutput } from './commandOutput';
-
-const MAX_COMMAND_OUTPUT_CHARS = 20_000;
 
 export interface CommandDisplayInfo {
 	readonly id: string;

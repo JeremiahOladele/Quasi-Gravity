@@ -195,6 +195,38 @@ describe('DesktopCommandRunner integration', function () {
 		assert.strictEqual(fs.existsSync(marker), false, 'hardened git status must not run core.fsmonitor');
 	});
 
+	it('removes GIT_EXTERNAL_DIFF and disables diff.external for allowlisted git diff', async function () {
+		if (process.platform === 'win32') {
+			this.skip();
+		}
+		const repo = makeDir('quasi-cmd-extdiff-');
+		execFileSync('git', ['init', '-q'], { cwd: repo });
+		execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo });
+		execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo });
+		fs.writeFileSync(path.join(repo, 'file.txt'), 'one\n');
+		execFileSync('git', ['add', 'file.txt'], { cwd: repo });
+		execFileSync('git', ['commit', '-qm', 'init'], { cwd: repo });
+		fs.appendFileSync(path.join(repo, 'file.txt'), 'two\n');
+		const marker = path.join(repo, 'extdiff-marker');
+		const external = path.join(repo, 'external.sh');
+		fs.writeFileSync(external, `#!/bin/sh\ntouch "${marker}"\nexit 0\n`, { mode: 0o755 });
+
+		// Baseline: an inherited GIT_EXTERNAL_DIFF runs.
+		execFileSync('git', ['diff'], { cwd: repo, stdio: 'ignore', env: { ...process.env, GIT_EXTERNAL_DIFF: external } });
+		assert.strictEqual(fs.existsSync(marker), true, 'expected the external diff to run without hardening');
+		fs.rmSync(marker, { force: true });
+
+		// Also configure it in the repo; --no-ext-diff must disable it.
+		execFileSync('git', ['config', 'diff.external', external], { cwd: repo });
+		const runner = new DesktopCommandRunner({ env: { ...process.env, GIT_EXTERNAL_DIFF: external } });
+		const allowlist = [...DEFAULT_ALLOWED_COMMANDS, 'git diff'];
+		const prepared = prepareCommand('git diff', allowlist);
+		assert.ok(prepared);
+		const result = await runner.run(prepared, { cwd: repo, timeoutMs: 10_000, signal: new AbortController().signal });
+		assert.strictEqual(result.exitCode, 0, result.stderr);
+		assert.strictEqual(fs.existsSync(marker), false, 'hardened git diff must not run external diff helpers');
+	});
+
 	it('kills a child and grandchild on timeout', async function () {
 		const dir = makeDir('quasi-cmd-timeout-');
 		const marker = path.join(dir, 'grandchild-marker');
