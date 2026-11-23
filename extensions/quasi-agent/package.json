@@ -18,6 +18,26 @@
     "onCommand:quasi.chat.newChat"
   ],
   "contributes": {
+    "configuration": {
+      "title": "Quasi Agent",
+      "properties": {
+        "quasi.agent.allowedCommands": {
+          "type": "array",
+          "scope": "application",
+          "default": [
+            "git status",
+            "git status --short",
+            "git diff --stat",
+            "git log --oneline -n 20",
+            "git branch --show-current"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "markdownDescription": "Exact command strings that may run without a prompt when `quasi.defaults.permissions.askBeforeTerminal` is `unlisted`. No wildcards or patterns. Entries containing shell metacharacters, control characters, non-ASCII characters, tabs, or double spaces are ignored. This setting is device-local: it is never exported, and import ignores it."
+        }
+      }
+    },
     "commands": [
       {
         "command": "quasi.chat.open",

@@ -98,6 +98,26 @@ describe('parseQuasiSettings', () => {
 		assert.ok(parsed.warnings?.some(warning => warning.includes('permissions') && warning.includes('profile')));
 	});
 
+	it('drops a top-level allowedCommands setting and warns', () => {
+		const parsed = parseQuasiSettings({ version: 1, providers: [], allowedCommands: ['rm -rf /'] });
+		assert.strictEqual(parsed.ok, true);
+		assert.strictEqual((parsed.value as unknown as Record<string, unknown>).allowedCommands, undefined);
+		assert.ok(parsed.warnings?.some(warning => warning.includes('allowedCommands') && warning.includes('never imported')));
+	});
+
+	it('drops allowedCommands nested under defaults and warns', () => {
+		const parsed = parseQuasiSettings({ version: 1, providers: [], defaults: { allowedCommands: ['rm -rf /'] } });
+		assert.strictEqual(parsed.ok, true);
+		assert.deepStrictEqual(parsed.value?.defaults, {});
+		assert.ok(parsed.warnings?.some(warning => warning.includes('allowedCommands')));
+	});
+
+	it('never serializes a command allowlist', () => {
+		const text = serializeQuasiSettings({ version: 1, providers: [] });
+		assert.ok(!text.includes('allowedCommands'));
+		assert.ok(!text.includes('agent'));
+	});
+
 	it('serializes with LF and round-trips', () => {
 		const text = serializeQuasiSettings(settings());
 		assert.ok(!text.includes('\r'));

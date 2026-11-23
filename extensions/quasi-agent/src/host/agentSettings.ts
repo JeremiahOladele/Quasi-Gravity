@@ -1,0 +1,20 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as vscode from 'vscode';
+import { DEFAULT_ALLOWED_COMMANDS, normalizeAllowlist } from '../core/tools/commandPolicy';
+
+/**
+ * Read `quasi.agent.allowedCommands`. The setting is application-scoped and
+ * device-local: it is never exported and import ignores it. Invalid entries are
+ * dropped by `normalizeAllowlist`; an explicitly empty array stays empty.
+ */
+export function readAllowedCommands(): ReadonlyArray<string> {
+	const raw = vscode.workspace.getConfiguration('quasi').get<unknown>('agent.allowedCommands');
+	if (raw === undefined || !Array.isArray(raw)) {
+		return [...DEFAULT_ALLOWED_COMMANDS];
+	}
+	return normalizeAllowlist(raw);
+}

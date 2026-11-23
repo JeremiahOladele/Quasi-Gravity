@@ -133,6 +133,16 @@ export function parseQuasiSettings(raw: unknown): ParseSettingsResult {
 		}
 	}
 
+	const droppedAgentKeys: string[] = [];
+	for (const key of ['allowedCommands', 'agent', 'quasi.agent.allowedCommands']) {
+		if (record[key] !== undefined) {
+			droppedAgentKeys.push(key);
+		}
+	}
+	if (droppedAgentKeys.length > 0) {
+		warnings.push(`dropped device-local agent setting(s): ${droppedAgentKeys.join(', ')} (the command allowlist is never imported)`);
+	}
+
 	if (problems.length > 0) {
 		return { ok: false, problems };
 	}
