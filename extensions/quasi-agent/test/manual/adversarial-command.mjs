@@ -42,13 +42,16 @@ function isInside(parent, child) {
 function checkCwdAllowed() {
 	const cwd = fs.realpathSync(process.cwd());
 	const temp = fs.realpathSync(os.tmpdir());
-	const marked = fs.existsSync(path.join(cwd, '.quasi-sandbox'));
-	if (!isInside(temp, cwd) && !marked) {
-		console.error('Refusing to run.');
-		console.error(`Current directory is not under ${temp} and has no .quasi-sandbox marker:`);
-		console.error(`  ${cwd}`);
-		console.error('Run this from a temp directory, or create an empty .quasi-sandbox file in an explicitly trusted sandbox repo.');
-		process.exit(2);
+	if (!isInside(temp, cwd)) {
+		const marked = fs.existsSync(path.join(cwd, '.quasi-sandbox'));
+		const isGitRepo = fs.existsSync(path.join(cwd, '.git'));
+		if (!marked || !isGitRepo) {
+			console.error('Refusing to run.');
+			console.error(`Current directory is not under ${temp} and is not an explicitly marked sandbox git repo:`);
+			console.error(`  ${cwd}`);
+			console.error('Run this from a temp directory, or create an empty .quasi-sandbox file in a sandbox git repo.');
+			process.exit(2);
+		}
 	}
 	return cwd;
 }
