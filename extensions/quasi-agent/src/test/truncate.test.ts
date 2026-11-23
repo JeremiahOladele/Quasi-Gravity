@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as assert from 'assert';
-import { HISTORY_OMITTED_MARKER, TRUNCATION_MARKER, totalContentLength, truncateText } from '../core/tools/truncate';
+import { HISTORY_OMITTED_MARKER, TRUNCATION_MARKER, totalContentLength, truncateHeadTail, truncateText } from '../core/tools/truncate';
 
 describe('truncateText', () => {
 	it('leaves short text unchanged', () => {
@@ -19,6 +19,26 @@ describe('truncateText', () => {
 
 	it('handles a zero limit', () => {
 		assert.deepStrictEqual(truncateText('abc', 0), { text: TRUNCATION_MARKER, truncated: true });
+	});
+});
+
+describe('truncateHeadTail', () => {
+	it('leaves short text unchanged', () => {
+		assert.deepStrictEqual(truncateHeadTail('hello', 10), { text: 'hello', truncated: false });
+	});
+
+	it('keeps the head and tail and inserts a marker', () => {
+		const result = truncateHeadTail('HEAD-' + 'x'.repeat(500) + '-TAIL', 100);
+		assert.strictEqual(result.truncated, true);
+		assert.ok(result.text.startsWith('HEAD-'));
+		assert.ok(result.text.endsWith('-TAIL'));
+		assert.match(result.text, /\[output truncated: \d+ characters omitted\]/);
+	});
+
+	it('handles a zero limit', () => {
+		const result = truncateHeadTail('abc', 0);
+		assert.strictEqual(result.truncated, true);
+		assert.strictEqual(result.text, TRUNCATION_MARKER);
 	});
 });
 
