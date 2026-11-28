@@ -6,15 +6,36 @@
 import { MarkdownBlock } from './markdown';
 import { ChatMessage } from './providerApi';
 
+export interface ConversationUsage {
+	readonly inputTokens?: number;
+	readonly outputTokens?: number;
+}
+
+/** Attachment metadata shown in the UI. Contents are never stored. */
+export interface StoredAttachment {
+	readonly path: string;
+	readonly size: number;
+}
+
 /**
  * Conversation entry model. M1 uses user/assistant/notice. Later milestones add
  * tool-call and tool-result entries; the discriminator keeps that additive.
  */
 export type ConversationEntry =
-	| { readonly kind: 'user'; readonly text: string }
-	| { readonly kind: 'assistant'; readonly text: string; readonly id?: string; readonly blocks?: ReadonlyArray<MarkdownBlock> }
+	| { readonly kind: 'user'; readonly text: string; readonly attachments?: ReadonlyArray<StoredAttachment>; readonly hadSensitiveAttachment?: boolean }
+	| { readonly kind: 'assistant'; readonly text: string; readonly id?: string; readonly blocks?: ReadonlyArray<MarkdownBlock>; readonly usage?: ConversationUsage }
 	| { readonly kind: 'notice'; readonly text: string }
-	| { readonly kind: 'tool'; readonly name: string; readonly args: string; readonly summary: string; readonly isError: boolean };
+	| { readonly kind: 'tool'; readonly name: string; readonly args: string; readonly summary: string; readonly isError: boolean; readonly sensitive?: boolean }
+	| {
+		readonly kind: 'change';
+		readonly id: string;
+		readonly path: string;
+		readonly summary: string;
+		readonly canRevert: boolean;
+		readonly diff?: string;
+		readonly diffTruncated?: boolean;
+		readonly undoUnavailable?: boolean;
+	};
 
 /** Map conversation entries to provider messages. Notices are UI-only. */
 export function toProviderMessages(entries: ReadonlyArray<ConversationEntry>, system?: string): ChatMessage[] {
