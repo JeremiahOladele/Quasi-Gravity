@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as vscode from 'vscode';
+import { clampMaxIterations } from '../core/agentConfig';
 import { DEFAULT_ALLOWED_COMMANDS, normalizeAllowlist } from '../core/tools/commandPolicy';
 
 /**
@@ -29,4 +30,9 @@ export function readUseProjectInstructions(): boolean {
 export function readSaveHistory(): boolean {
 	const raw = vscode.workspace.getConfiguration('quasi').get<unknown>('agent.saveHistory');
 	return typeof raw === 'boolean' ? raw : true;
+}
+
+/** Read `quasi.agent.maxIterations`, clamped to 1-100. */
+export function readMaxIterations(): number {
+	return clampMaxIterations(vscode.workspace.getConfiguration('quasi').get<unknown>('agent.maxIterations'));
 }

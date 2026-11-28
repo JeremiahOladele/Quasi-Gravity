@@ -58,6 +58,8 @@ export type HostToWebview =
 	| { readonly type: 'notice'; readonly text: string }
 	| { readonly type: 'attachments'; readonly attachments: ReadonlyArray<AttachmentSummary> }
 	| { readonly type: 'projectInstructions'; readonly files: ReadonlyArray<InstructionNoticeFile> }
+	| { readonly type: 'usage'; readonly reply?: { readonly inputTokens?: number; readonly outputTokens?: number }; readonly total?: { readonly inputTokens?: number; readonly outputTokens?: number }; readonly contextLength?: number; readonly contextFill?: number }
+	| { readonly type: 'capReached'; readonly maxIterations: number }
 	| { readonly type: 'cleared' }
 	| { readonly type: 'busy'; readonly value: boolean };
 
@@ -471,6 +473,29 @@ export function parseHostToWebview(raw: unknown): HostToWebview | undefined {
 			const files = parseInstructionFiles(raw.files);
 			return files ? { type: 'projectInstructions', files } : undefined;
 		}
+		case 'usage': {
+			const reply = parseUsage(raw.reply);
+			const total = parseUsage(raw.total);
+			if ((raw.reply !== undefined && !reply) || (raw.total !== undefined && !total)) {
+				return undefined;
+			}
+			const contextLength = typeof raw.contextLength === 'number' && Number.isFinite(raw.contextLength) && raw.contextLength > 0 ? raw.contextLength : undefined;
+			const contextFill = typeof raw.contextFill === 'number' && Number.isFinite(raw.contextFill) && raw.contextFill >= 0 ? raw.contextFill : undefined;
+			if ((raw.contextLength !== undefined && contextLength === undefined) || (raw.contextFill !== undefined && contextFill === undefined)) {
+				return undefined;
+			}
+			return {
+				type: 'usage',
+				...(reply ? { reply } : {}),
+				...(total ? { total } : {}),
+				...(contextLength !== undefined ? { contextLength } : {}),
+				...(contextFill !== undefined ? { contextFill } : {})
+			};
+		}
+		case 'capReached':
+			return typeof raw.maxIterations === 'number' && Number.isInteger(raw.maxIterations) && raw.maxIterations >= 1 && raw.maxIterations <= 100
+				? { type: 'capReached', maxIterations: raw.maxIterations }
+				: undefined;
 		case 'cleared':
 			return { type: 'cleared' };
 		case 'busy':

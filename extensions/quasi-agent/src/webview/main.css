@@ -526,3 +526,25 @@ details.entry.tool pre {
 .instructions-chip:not(:disabled):hover {
 	background: var(--vscode-list-hoverBackground);
 }
+
+#usage {
+	font-size: 0.8em;
+	opacity: 0.8;
+	white-space: nowrap;
+}
+
+#usage[hidden] {
+	display: none;
+}
+
+.entry.usage-note {
+	font-size: 0.8em;
+	opacity: 0.75;
+	padding-left: 2px;
+}
+
+.entry.cap {
+	flex-direction: row;
+	align-items: center;
+	gap: 8px;
+}

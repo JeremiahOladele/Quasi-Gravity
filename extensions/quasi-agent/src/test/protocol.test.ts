@@ -241,3 +241,19 @@ describe('M5 stored history entries', () => {
 		assert.strictEqual(parseHostToWebview({ type: 'history', entries: [{ kind: 'user', text: 'x', attachments: [{ path: '', size: 1 }] }] }), undefined);
 	});
 });
+
+describe('M5 usage and iteration-cap frames', () => {
+	it('parses usage with reply, total, and context data', () => {
+		const frame = { type: 'usage', reply: { inputTokens: 10, outputTokens: 3 }, total: { inputTokens: 100, outputTokens: 20 }, contextLength: 1000, contextFill: 0.1 };
+		assert.deepStrictEqual(parseHostToWebview(frame), frame);
+		assert.deepStrictEqual(parseHostToWebview({ type: 'usage' }), { type: 'usage' });
+		assert.strictEqual(parseHostToWebview({ type: 'usage', reply: { inputTokens: -1 } }), undefined);
+		assert.strictEqual(parseHostToWebview({ type: 'usage', contextFill: -1 }), undefined);
+	});
+
+	it('parses the iteration cap frame', () => {
+		assert.deepStrictEqual(parseHostToWebview({ type: 'capReached', maxIterations: 25 }), { type: 'capReached', maxIterations: 25 });
+		assert.strictEqual(parseHostToWebview({ type: 'capReached', maxIterations: 0 }), undefined);
+		assert.strictEqual(parseHostToWebview({ type: 'capReached', maxIterations: 2.5 }), undefined);
+	});
+});

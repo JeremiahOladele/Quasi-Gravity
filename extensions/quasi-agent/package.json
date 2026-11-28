@@ -41,6 +41,26 @@
             "type": "string"
           },
           "markdownDescription": "Exact command strings that may run without a prompt when `quasi.defaults.permissions.askBeforeTerminal` is `unlisted`. No wildcards or patterns. Entries containing shell metacharacters, control characters, non-ASCII characters, tabs, or double spaces are ignored. This setting is device-local: it is never exported, and import ignores it."
+        },
+        "quasi.agent.maxIterations": {
+          "type": "integer",
+          "scope": "application",
+          "default": 25,
+          "minimum": 1,
+          "maximum": 100,
+          "markdownDescription": "Maximum tool-call iterations per user message. Values are clamped to 1-100. This setting is device-local: it is never exported, and import ignores it."
+        },
+        "quasi.agent.useProjectInstructions": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "markdownDescription": "Include `AGENTS.md` or `.quasi/instructions.md` from the workspace root as untrusted project notes. Never read in an untrusted workspace. This setting is device-local: it is never exported, and import ignores it."
+        },
+        "quasi.agent.saveHistory": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "markdownDescription": "Save chat history locally in this workspace. History is never synced or exported. This setting is device-local: it is never exported, and import ignores it."
         }
       }
     },

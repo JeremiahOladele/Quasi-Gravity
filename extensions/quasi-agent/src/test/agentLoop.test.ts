@@ -68,6 +68,7 @@ function makeRecorder(): {
 	notices: string[];
 	errors: Array<{ kind: string; message: string }>;
 	done: () => number;
+	doneUsages: Array<{ inputTokens?: number; outputTokens?: number } | undefined>;
 	rejected: () => number;
 } {
 	const texts: string[] = [];
@@ -76,6 +77,7 @@ function makeRecorder(): {
 	const errors: Array<{ kind: string; message: string }> = [];
 	let doneCount = 0;
 	let rejectedCount = 0;
+	const doneUsages: Array<{ inputTokens?: number; outputTokens?: number } | undefined> = [];
 	return {
 		callbacks: {
 			onText: text => texts.push(text),
@@ -83,7 +85,7 @@ function makeRecorder(): {
 			onToolResult: (name, summary, isError) => results.push({ name, summary, isError }),
 			onNotice: text => notices.push(text),
 			onError: (kind, message) => errors.push({ kind, message }),
-			onDone: () => { doneCount++; },
+			onDone: usage => { doneCount++; doneUsages.push(usage); },
 			onToolsRejected: () => { rejectedCount++; }
 		},
 		texts,
@@ -91,6 +93,7 @@ function makeRecorder(): {
 		notices,
 		errors,
 		done: () => doneCount,
+		doneUsages,
 		rejected: () => rejectedCount
 	};
 }
@@ -157,6 +160,17 @@ describe('runAgentLoop', () => {
 		assert.ok(requests[0].tools && requests[0].tools.length === 1);
 		assert.ok(result.history.some(message => message.role === 'assistant' && message.toolCalls?.length === 1));
 		assert.ok(result.history.some(message => message.role === 'tool' && message.content.includes('read a')));
+	});
+
+	it('accumulates provider usage across tool iterations', async () => {
+		const provider = fakeProvider([
+			[toolCall('echo', '{}', 'c1'), { type: 'done', usage: { inputTokens: 10, outputTokens: 2 } }],
+			[{ type: 'text', text: 'done' }, { type: 'done', usage: { inputTokens: 20, outputTokens: 3 } }]
+		], []);
+		const echo = makeTool('echo', async () => ({ content: 'ok', summary: 'ok' }));
+		const recorder = makeRecorder();
+		await runAgentLoop(buildOptions({ provider, tools: [echo], callbacks: recorder.callbacks }));
+		assert.deepStrictEqual(recorder.doneUsages.at(-1), { inputTokens: 30, outputTokens: 5 });
 	});
 
 	it('stops at the iteration cap and asks the user to continue', async () => {

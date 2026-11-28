@@ -16,6 +16,7 @@
 	const attachFileBtn = document.getElementById('attachFile');
 	const attachSelectionBtn = document.getElementById('attachSelection');
 	const historyBtn = document.getElementById('history');
+	const usageEl = document.getElementById('usage');
 
 	let streaming = false;
 	let errorActionKind = null;
@@ -166,6 +167,13 @@
 				return isAttachments(message.attachments);
 			case 'projectInstructions':
 				return isInstructionFiles(message.files);
+			case 'usage':
+				return (message.reply === undefined || (message.reply && typeof message.reply === 'object'))
+					&& (message.total === undefined || (message.total && typeof message.total === 'object'))
+					&& (message.contextLength === undefined || typeof message.contextLength === 'number')
+					&& (message.contextFill === undefined || typeof message.contextFill === 'number');
+			case 'capReached':
+				return typeof message.maxIterations === 'number' && message.maxIterations >= 1;
 			case 'cleared':
 				return true;
 			case 'busy':
@@ -759,6 +767,58 @@
 		}
 	}
 
+	function formatUsage(usage) {
+		if (!usage) {
+			return '';
+		}
+		const parts = [];
+		if (typeof usage.inputTokens === 'number') {
+			parts.push('in ' + usage.inputTokens);
+		}
+		if (typeof usage.outputTokens === 'number') {
+			parts.push('out ' + usage.outputTokens);
+		}
+		return parts.join(' · ');
+	}
+
+	function showUsage(message) {
+		if (message.reply) {
+			const note = el('div', 'entry usage-note');
+			const text = formatUsage(message.reply);
+			if (text) {
+				note.textContent = 'Tokens for this reply: ' + text;
+				messagesEl.appendChild(note);
+				scrollToBottom();
+			}
+		}
+		const parts = [];
+		const total = formatUsage(message.total);
+		if (total) {
+			parts.push('Conversation tokens: ' + total);
+		}
+		if (typeof message.contextFill === 'number') {
+			parts.push('context ~' + Math.round(message.contextFill * 100) + '%');
+		}
+		usageEl.textContent = parts.join(' · ');
+		usageEl.hidden = parts.length === 0;
+	}
+
+	function showCapReached(message) {
+		const card = el('div', 'entry notice cap');
+		const text = el('span');
+		text.textContent = 'Stopped after ' + message.maxIterations + ' tool iterations.';
+		card.appendChild(text);
+		const button = el('button');
+		button.type = 'button';
+		button.textContent = 'Continue';
+		button.addEventListener('click', function () {
+			vscode.postMessage({ type: 'continue' });
+		});
+		card.appendChild(button);
+		messagesEl.appendChild(card);
+		scrollToBottom();
+	}
+
 	function renderInstructions(files) {
 		instructionsEl.textContent = '';
 		instructionsEl.hidden = !Array.isArray(files) || files.length === 0;
@@ -922,6 +982,12 @@
 			case 'projectInstructions':
 				renderInstructions(message.files);
 				break;
+			case 'usage':
+				showUsage(message);
+				break;
+			case 'capReached':
+				showCapReached(message);
+				break;
 			case 'cleared':
 				renderEpoch++;
 				pendingMarkdown = null;
@@ -937,6 +1003,8 @@
 				lastToolEl = null;
 				renderAttachments([]);
 				renderInstructions([]);
+				usageEl.textContent = '';
+				usageEl.hidden = true;
 				revertAllBtn.hidden = true;
 				clearError();
 				break;

@@ -20,7 +20,9 @@ import {
 import { HISTORY_OMITTED_MARKER, totalContentLength, truncateText } from './tools/truncate';
 import { ApprovalBroker } from './approvals';
 
-export const DEFAULT_MAX_ITERATIONS = 25;
+import { DEFAULT_MAX_ITERATIONS } from './agentConfig';
+
+export { DEFAULT_MAX_ITERATIONS } from './agentConfig';
 export const MAX_TOOL_RESULT_CHARS = 20_000;
 export const HISTORY_BUDGET_CHARS = 200_000;
 export const REPEAT_FAILURE_LIMIT = 2;
@@ -64,6 +66,23 @@ export interface AgentLoopResult {
 interface ChatFailure {
 	readonly status?: number;
 	readonly message: string;
+}
+
+type Usage = { inputTokens?: number; outputTokens?: number };
+
+function mergeUsage(total: Usage | undefined, next: Usage | undefined): Usage | undefined {
+	if (!next) {
+		return total;
+	}
+	const inputTokens = (total?.inputTokens ?? 0) + (next.inputTokens ?? 0);
+	const outputTokens = (total?.outputTokens ?? 0) + (next.outputTokens ?? 0);
+	if (inputTokens === 0 && outputTokens === 0) {
+		return total;
+	}
+	return {
+		...(inputTokens > 0 ? { inputTokens } : {}),
+		...(outputTokens > 0 ? { outputTokens } : {})
+	};
 }
 
 interface ToolOutcome {
@@ -203,6 +222,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 	let toolsDisabled = toolSupport === 'unsupported';
 	let iterations = 0;
 	let finalText = '';
+	let totalUsage: Usage | undefined;
 
 	if (toolsDisabled) {
 		options.callbacks.onNotice('This model does not support tools; continuing in plain chat.');
@@ -218,6 +238,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 		}
 		if (iterations >= maxIterations) {
 			options.callbacks.onNotice(`Stopped after ${maxIterations} tool iterations. Send another message to continue.`);
+			options.callbacks.onDone(totalUsage);
 			return { history, finalText, iterations, capped: true, aborted: false, toolsDisabled, repeatedFailure: false };
 		}
 		iterations++;
@@ -252,6 +273,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 					toolCalls.push(chunk.call);
 				} else if (chunk.type === 'done') {
 					usage = chunk.usage;
+					totalUsage = mergeUsage(totalUsage, usage);
 					break;
 				} else if (chunk.type === 'error') {
 					failure = { status: chunk.status, message: chunk.message };
@@ -286,7 +308,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 		finalText = text;
 		if (toolCalls.length === 0) {
 			history.push({ role: 'assistant', content: text });
-			options.callbacks.onDone(usage);
+			options.callbacks.onDone(totalUsage);
 			return { history, finalText, iterations, capped: false, aborted: false, toolsDisabled, repeatedFailure: false };
 		}
 

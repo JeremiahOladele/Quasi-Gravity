@@ -5,7 +5,7 @@
 
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { DEFAULT_MAX_ITERATIONS, runAgentLoop } from '../core/agentLoop';
+import { runAgentLoop } from '../core/agentLoop';
 import { buildPromptWithAttachments } from '../core/attachments';
 import {
 	ConversationRecordV1,
@@ -24,7 +24,7 @@ import { CommandDisplayInfo, CommandResultInfo, createCommandTool } from '../cor
 import { BulkChangeGuard } from '../core/tools/bulkGuard';
 import { ToolDef, createBoundary } from '../core/tools/registry';
 import { UndoBook, planRevert } from '../core/tools/undo';
-import { readAllowedCommands, readSaveHistory, readUseProjectInstructions } from './agentSettings';
+import { readAllowedCommands, readMaxIterations, readSaveHistory, readUseProjectInstructions } from './agentSettings';
 import { AttachmentManager } from './attachments';
 import { WebviewApprovalBroker } from './approvals';
 import { DesktopCommandRunner } from './commandRunner';
@@ -89,6 +89,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 	private conversationCreatedAt = new Date().toISOString();
 	private conversationTitle: string | undefined;
 	private lastStoredProvider: StoredProviderIdentity | undefined;
+	private usageWarned = false;
 	private firstWriteNoticed = false;
 	private firstCommandNoticed = false;
 	private lastRootPath: string | undefined;
@@ -133,6 +134,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.conversationCreatedAt = new Date().toISOString();
 		this.conversationTitle = undefined;
 		this.lastStoredProvider = undefined;
+		this.usageWarned = false;
 		this.undo.clear();
 		this.guard.reset();
 		this.diffProvider.clear();
@@ -143,6 +145,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.postProjectInstructions([]);
 		this.post({ type: 'undoState', canRevertAll: false });
 		this.postState();
+		this.postUsage();
 	}
 
 	async addCurrentFile(): Promise<void> {
@@ -159,6 +162,60 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
 	private postAttachments(): void {
 		this.post({ type: 'attachments', attachments: this.attachments.list() });
+	}
+
+	private continueAfterCap(): void {
+		if (this.streaming) {
+			return;
+		}
+		void this.send('Continue');
+	}
+
+	private totalUsage(): ConversationUsage | undefined {
+		let inputTokens = 0;
+		let outputTokens = 0;
+		for (const entry of this.entries) {
+			if (entry.kind !== 'assistant' || !entry.usage) {
+				continue;
+			}
+			inputTokens += entry.usage.inputTokens ?? 0;
+			outputTokens += entry.usage.outputTokens ?? 0;
+		}
+		if (inputTokens === 0 && outputTokens === 0) {
+			return undefined;
+		}
+		return {
+			...(inputTokens > 0 ? { inputTokens } : {}),
+			...(outputTokens > 0 ? { outputTokens } : {})
+		};
+	}
+
+	private onUsage(usage: ConversationUsage | undefined): void {
+		if (!usage || (usage.inputTokens === undefined && usage.outputTokens === undefined)) {
+			return;
+		}
+		if (this.currentAssistant) {
+			this.currentAssistant.usage = usage;
+		}
+		this.postUsage(usage);
+		const contextLength = this.api?.getActive()?.capabilities.contextLength;
+		if (contextLength && usage.inputTokens !== undefined && usage.inputTokens / contextLength >= 0.9 && !this.usageWarned) {
+			this.usageWarned = true;
+			this.onNotice('Approaching the model context limit. Older tool results may be compacted; start a new chat for more room.');
+		}
+	}
+
+	private postUsage(reply?: ConversationUsage): void {
+		const total = this.totalUsage();
+		const contextLength = this.api?.getActive()?.capabilities.contextLength;
+		const contextFill = reply?.inputTokens !== undefined && contextLength ? reply.inputTokens / contextLength : undefined;
+		this.post({
+			type: 'usage',
+			...(reply ? { reply } : {}),
+			...(total ? { total } : {}),
+			...(contextLength ? { contextLength } : {}),
+			...(contextFill !== undefined ? { contextFill } : {})
+		});
 	}
 
 	private postProjectInstructions(files: ReadonlyArray<InstructionFile>): void {
@@ -309,6 +366,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.lastProjectContext = undefined;
 		this.lastIdentity = { kind: record.provider.kind, host: record.provider.host };
 		this.lastStoredProvider = record.provider;
+		this.usageWarned = false;
 		this.conversationId = record.id;
 		this.conversationCreatedAt = record.createdAt;
 		this.conversationTitle = record.title;
@@ -322,6 +380,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.post({ type: 'undoState', canRevertAll: false });
 		this.postHistory();
 		this.postState();
+		this.postUsage();
 		this.postAttachments();
 	}
 
@@ -433,6 +492,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 			case 'openHistory':
 				void this.showHistory();
 				break;
+			case 'continue':
+				this.continueAfterCap();
+				break;
 			case 'approvalResponse':
 				this.approvals.resolve(message.id, message.approved);
 				break;
@@ -474,6 +536,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.postState();
 		this.postAttachments();
 		this.postProjectInstructions([]);
+		this.postUsage();
 		this.post({ type: 'undoState', canRevertAll: !this.undo.empty });
 		this.notifyWorkspaceChanged();
 	}
@@ -595,6 +658,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
 		const controller = new AbortController();
 		this.abort = controller;
+		const maxIterations = readMaxIterations();
 		this.setStreaming(true);
 
 		try {
@@ -608,7 +672,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 				tools,
 				toolSupport,
 				approvalBroker: this.approvals,
-				maxIterations: DEFAULT_MAX_ITERATIONS,
+				maxIterations,
 				signal: controller.signal,
 				callbacks: {
 					onText: delta => {
@@ -639,7 +703,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 							this.post({ type: 'assistantError', kind, message });
 						}
 					},
-					onDone: () => { },
+					onDone: usage => {
+						if (generation === this.generation) {
+							this.onUsage(usage);
+						}
+					},
 					onToolsRejected: () => {
 						this.refusedModels.add(`${active.providerId}:${active.model}`);
 					}
@@ -647,6 +715,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 			});
 			if (generation === this.generation) {
 				this.providerHistory = result.history;
+				if (result.capped) {
+					this.post({ type: 'capReached', maxIterations });
+				}
 			}
 		} finally {
 			if (generation === this.generation) {
@@ -988,6 +1059,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 <body>
 <header id="header">
 	<span id="active">No model</span>
+	<span id="usage" class="usage" hidden></span>
 	<button id="revertAll" type="button" hidden>Revert all</button>
 	<button id="newChat" type="button">New Chat</button>
 </header>
