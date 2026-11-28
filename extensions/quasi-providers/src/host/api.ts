@@ -31,4 +31,9 @@ export interface QuasiProvidersApiV1 {
 	getSafetyDefaults(): SafetyDefaults;
 	/** Flips the status bar to "key rejected" when the reported provider is active. */
 	reportKeyRejected(providerId: string): void;
+	/**
+	 * Replace every configured API key (including session-only keys) in `text`.
+	 * Returns text only; keys are never exposed to the caller.
+	 */
+	redactForStorage(text: string): Promise<string>;
 }

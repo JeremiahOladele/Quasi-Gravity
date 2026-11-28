@@ -105,6 +105,21 @@ describe('parseQuasiSettings', () => {
 		assert.ok(parsed.warnings?.some(warning => warning.includes('allowedCommands') && warning.includes('never imported')));
 	});
 
+	it('drops device-local agent settings including maxIterations and saveHistory', () => {
+		const parsed = parseQuasiSettings({
+			version: 1,
+			providers: [],
+			'quasi.agent.maxIterations': 100,
+			'quasi.agent.useProjectInstructions': false,
+			'quasi.agent.saveHistory': false
+		});
+		assert.strictEqual(parsed.ok, true);
+		for (const key of ['quasi.agent.maxIterations', 'quasi.agent.useProjectInstructions', 'quasi.agent.saveHistory']) {
+			assert.strictEqual((parsed.value as unknown as Record<string, unknown>)[key], undefined, key);
+		}
+		assert.ok(parsed.warnings?.some(warning => warning.includes('maxIterations') && warning.includes('saveHistory')));
+	});
+
 	it('drops allowedCommands nested under defaults and warns', () => {
 		const parsed = parseQuasiSettings({ version: 1, providers: [], defaults: { allowedCommands: ['rm -rf /'] } });
 		assert.strictEqual(parsed.ok, true);

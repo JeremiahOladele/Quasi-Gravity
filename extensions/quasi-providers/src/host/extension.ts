@@ -5,7 +5,8 @@
 
 import * as vscode from 'vscode';
 import { assessCapabilities, effectiveCapabilities } from '../core/capabilities';
-import { findProvider } from '../core/providerConfig';
+import { findProvider, providerKeyId } from '../core/providerConfig';
+import { redactSecrets } from '../core/redact';
 import { ProviderConfig } from '../core/types';
 import { ActiveProviderInfo, QuasiProvidersApiV1 } from './api';
 import { registerCommands } from './commands';
@@ -122,6 +123,17 @@ export function activate(context: vscode.ExtensionContext): QuasiProvidersApiV1 
 			if (readActiveProviderId() === providerId) {
 				statusBar.setState('rejected');
 			}
+		},
+		redactForStorage: async (text: string) => {
+			const { providers } = readProviders();
+			const secrets: string[] = [];
+			for (const provider of providers) {
+				const { key } = await keyStore.getKey(providerKeyId(provider.id));
+				if (key) {
+					secrets.push(key);
+				}
+			}
+			return redactSecrets(text, ...secrets);
 		},
 	};
 }

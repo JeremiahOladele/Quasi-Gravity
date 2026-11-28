@@ -98,4 +98,6 @@ export interface ProvidersApiV1 {
 	readonly onDidChangeActive: EventLike<void>;
 	getSafetyDefaults(): SafetyDefaultsLike;
 	reportKeyRejected(providerId: string): void;
+	/** Replace configured provider keys (including session-only keys) in text. */
+	redactForStorage(text: string): Promise<string>;
 }
