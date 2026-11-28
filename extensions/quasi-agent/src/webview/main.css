@@ -454,3 +454,52 @@ details.entry.tool pre {
 	white-space: pre-wrap;
 	word-break: break-word;
 }
+
+#attach-actions {
+	display: flex;
+	gap: 6px;
+}
+
+#attach-actions button {
+	padding: 2px 8px;
+	font-size: 0.85em;
+}
+
+.attachments {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.attachments[hidden] {
+	display: none;
+}
+
+.attachment-chip {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 3px 6px;
+	border: 1px solid var(--vscode-panel-border);
+	border-radius: 4px;
+	background: var(--vscode-editorWidget-background);
+	font-size: 0.85em;
+}
+
+.attachment-chip.attachment-sensitive {
+	border-color: var(--vscode-inputValidation-warningBorder, var(--vscode-focusBorder));
+}
+
+.attachment-label {
+	word-break: break-word;
+}
+
+.attachment-snapshot {
+	opacity: 0.75;
+}
+
+.attachment-action {
+	padding: 1px 6px;
+	font-size: 0.85em;
+}

@@ -15,6 +15,8 @@ export interface ConversationUsage {
 export interface StoredAttachment {
 	readonly path: string;
 	readonly size: number;
+	/** Live-only hint used to apply the sensitive-turn rule; never written. */
+	readonly sensitive?: boolean;
 }
 
 /**

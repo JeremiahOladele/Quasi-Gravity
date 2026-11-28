@@ -15,7 +15,10 @@
   "activationEvents": [
     "onView:quasi.chat.view",
     "onCommand:quasi.chat.open",
-    "onCommand:quasi.chat.newChat"
+    "onCommand:quasi.chat.newChat",
+    "onCommand:quasi.chat.addCurrentFile",
+    "onCommand:quasi.chat.addSelection",
+    "onCommand:quasi.chat.addFile"
   ],
   "contributes": {
     "configuration": {
@@ -48,6 +51,21 @@
         "command": "quasi.chat.newChat",
         "title": "Quasi: New Chat",
         "category": "Quasi"
+      },
+      {
+        "command": "quasi.chat.addCurrentFile",
+        "title": "Quasi: Add Current File to Chat",
+        "category": "Quasi"
+      },
+      {
+        "command": "quasi.chat.addSelection",
+        "title": "Quasi: Add Selection to Chat",
+        "category": "Quasi"
+      },
+      {
+        "command": "quasi.chat.addFile",
+        "title": "Quasi: Add File to Chat",
+        "category": "Quasi"
       }
     ],
     "viewsContainers": {
@@ -67,6 +85,15 @@
           "name": "Chat",
           "icon": "$(comment-discussion)",
           "contextualTitle": "Quasi Chat"
+        }
+      ]
+    },
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "quasi.chat.addFile",
+          "when": "resourceScheme == file",
+          "group": "navigation@20"
         }
       ]
     }

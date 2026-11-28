@@ -71,6 +71,11 @@ export class AttachmentManager {
 		return this.snapshots.slice();
 	}
 
+	clearAll(): void {
+		this.snapshots.length = 0;
+		this.onChange();
+	}
+
 	clearAfterSend(): void {
 		for (let index = this.snapshots.length - 1; index >= 0; index--) {
 			if (!this.snapshots[index].pinned) {

@@ -11,6 +11,10 @@
 	const errorText = document.getElementById('errorText');
 	const errorAction = document.getElementById('errorAction');
 	const revertAllBtn = document.getElementById('revertAll');
+	const attachmentsEl = document.getElementById('attachments');
+	const attachFileBtn = document.getElementById('attachFile');
+	const attachSelectionBtn = document.getElementById('attachSelection');
+	const historyBtn = document.getElementById('history');
 
 	let streaming = false;
 	let errorActionKind = null;
@@ -22,6 +26,7 @@
 	let assistantContainers = new Map();
 	let changeCards = new Map();
 	let commandCards = new Map();
+	let attachmentList = [];
 
 	const MD_MAX_DEPTH = 8;
 	const MD_MAX_NODES = 20000;
@@ -156,6 +161,8 @@
 				return typeof message.canRevertAll === 'boolean';
 			case 'notice':
 				return typeof message.text === 'string';
+			case 'attachments':
+				return isAttachments(message.attachments);
 			case 'cleared':
 				return true;
 			case 'busy':
@@ -176,6 +183,31 @@
 		return Array.isArray(value) && value.every(function (entry) {
 			return typeof entry === 'string';
 		});
+	}
+
+	function isAttachments(value) {
+		return Array.isArray(value) && value.length <= 10 && value.every(function (item) {
+			return item && typeof item === 'object'
+				&& typeof item.id === 'string' && item.id.length > 0
+				&& typeof item.path === 'string' && item.path.length > 0
+				&& typeof item.size === 'number' && item.size >= 0
+				&& typeof item.snapshotTime === 'string'
+				&& typeof item.sensitive === 'boolean'
+				&& typeof item.truncated === 'boolean'
+				&& typeof item.pinned === 'boolean'
+				&& ((item.startLine === undefined && item.endLine === undefined)
+					|| (typeof item.startLine === 'number' && typeof item.endLine === 'number'));
+		});
+	}
+
+	function formatBytes(value) {
+		if (value < 1024) {
+			return value + ' B';
+		}
+		if (value < 1024 * 1024) {
+			return (value / 1024).toFixed(1) + ' KB';
+		}
+		return (value / (1024 * 1024)).toFixed(1) + ' MB';
 	}
 
 	function el(tag, className) {
@@ -704,6 +736,50 @@
 		}
 	}
 
+	function renderAttachments(attachments) {
+		attachmentList = Array.isArray(attachments) ? attachments : [];
+		attachmentsEl.textContent = '';
+		attachmentsEl.hidden = attachmentList.length === 0;
+		for (const attachment of attachmentList) {
+			const chip = el('span', 'attachment-chip' + (attachment.sensitive ? ' attachment-sensitive' : ''));
+			const label = el('span', 'attachment-label');
+			const location = attachment.startLine !== undefined && attachment.endLine !== undefined
+				? ' (lines ' + attachment.startLine + '-' + attachment.endLine + ')'
+				: '';
+			label.textContent = attachment.path + location + ' · ' + formatBytes(attachment.size)
+				+ (attachment.truncated ? ' · truncated' : '')
+				+ (attachment.sensitive ? ' · sensitive' : '');
+			chip.appendChild(label);
+			if (attachment.pinned) {
+				const snapshot = el('span', 'attachment-snapshot');
+				snapshot.textContent = 'snapshot ' + attachment.snapshotTime;
+				chip.appendChild(snapshot);
+				const refresh = el('button', 'attachment-action');
+				refresh.type = 'button';
+				refresh.textContent = 'Refresh';
+				refresh.addEventListener('click', function () {
+					vscode.postMessage({ type: 'refreshAttachment', id: attachment.id });
+				});
+				chip.appendChild(refresh);
+			}
+			const pin = el('button', 'attachment-action');
+			pin.type = 'button';
+			pin.textContent = attachment.pinned ? 'Unpin' : 'Pin';
+			pin.addEventListener('click', function () {
+				vscode.postMessage({ type: 'togglePinAttachment', id: attachment.id });
+			});
+			chip.appendChild(pin);
+			const remove = el('button', 'attachment-action');
+			remove.type = 'button';
+			remove.textContent = 'Remove';
+			remove.addEventListener('click', function () {
+				vscode.postMessage({ type: 'removeAttachment', id: attachment.id });
+			});
+			chip.appendChild(remove);
+			attachmentsEl.appendChild(chip);
+		}
+	}
+
 	function setStreaming(value) {
 		streaming = value;
 		stopBtn.disabled = !value;
@@ -800,6 +876,9 @@
 			case 'notice':
 				showNotice(message.text);
 				break;
+			case 'attachments':
+				renderAttachments(message.attachments);
+				break;
 			case 'cleared':
 				renderEpoch++;
 				pendingMarkdown = null;
@@ -813,6 +892,7 @@
 				changeCards = new Map();
 				commandCards = new Map();
 				lastToolEl = null;
+				renderAttachments([]);
 				revertAllBtn.hidden = true;
 				clearError();
 				break;
@@ -863,6 +943,15 @@
 		if (errorActionKind) {
 			vscode.postMessage({ type: errorActionKind });
 		}
+	});
+	attachFileBtn.addEventListener('click', function () {
+		vscode.postMessage({ type: 'addCurrentFile' });
+	});
+	attachSelectionBtn.addEventListener('click', function () {
+		vscode.postMessage({ type: 'addSelection' });
+	});
+	historyBtn.addEventListener('click', function () {
+		vscode.postMessage({ type: 'openHistory' });
 	});
 
 	setStreaming(false);

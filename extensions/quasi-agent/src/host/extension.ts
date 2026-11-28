@@ -6,6 +6,10 @@
 import * as vscode from 'vscode';
 import { ChatViewProvider } from './chatView';
 
+async function openChat(): Promise<void> {
+	await vscode.commands.executeCommand('workbench.view.extension.quasiChat');
+}
+
 export function activate(context: vscode.ExtensionContext): void {
 	const provider = new ChatViewProvider(context.extensionUri);
 	context.subscriptions.push(
@@ -13,10 +17,24 @@ export function activate(context: vscode.ExtensionContext): void {
 		vscode.window.registerWebviewViewProvider('quasi.chat.view', provider, {
 			webviewOptions: { retainContextWhenHidden: false }
 		}),
-		vscode.commands.registerCommand('quasi.chat.open', async () => {
-			await vscode.commands.executeCommand('workbench.view.extension.quasiChat');
-		}),
+		vscode.commands.registerCommand('quasi.chat.open', () => openChat()),
 		vscode.commands.registerCommand('quasi.chat.newChat', () => provider.newChat()),
+		vscode.commands.registerCommand('quasi.chat.addCurrentFile', async () => {
+			await openChat();
+			await provider.addCurrentFile();
+		}),
+		vscode.commands.registerCommand('quasi.chat.addSelection', async () => {
+			await openChat();
+			await provider.addSelection();
+		}),
+		vscode.commands.registerCommand('quasi.chat.addFile', async (uri?: vscode.Uri) => {
+			await openChat();
+			if (uri) {
+				await provider.addFile(uri);
+			} else {
+				await provider.addCurrentFile();
+			}
+		}),
 		vscode.workspace.onDidGrantWorkspaceTrust(() => provider.notifyWorkspaceChanged()),
 		vscode.workspace.onDidChangeWorkspaceFolders(() => provider.notifyWorkspaceChanged())
 	);

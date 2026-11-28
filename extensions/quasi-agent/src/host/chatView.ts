@@ -6,17 +6,19 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { DEFAULT_MAX_ITERATIONS, runAgentLoop } from '../core/agentLoop';
+import { buildPromptWithAttachments } from '../core/attachments';
 import { MarkdownBlock, isAllowedLink, parseMarkdown } from '../core/markdown';
-import { dropEmptyAssistant } from '../core/messages';
+import { StoredAttachment, dropEmptyAssistant } from '../core/messages';
 import { ActiveProviderInfo, ChatMessage, ProvidersApiV1 } from '../core/providerApi';
 import { buildSystemPrompt } from '../core/prompt';
 import { parseWebviewToHost } from '../core/protocol';
 import { toVisibleOutput } from '../core/tools/commandDisplay';
 import { CommandDisplayInfo, CommandResultInfo, createCommandTool } from '../core/tools/commandTool';
 import { BulkChangeGuard } from '../core/tools/bulkGuard';
-import { ToolDef } from '../core/tools/registry';
+import { ToolDef, createBoundary } from '../core/tools/registry';
 import { UndoBook, planRevert } from '../core/tools/undo';
 import { readAllowedCommands } from './agentSettings';
+import { AttachmentManager } from './attachments';
 import { WebviewApprovalBroker } from './approvals';
 import { DesktopCommandRunner } from './commandRunner';
 import { DiffContentProvider } from './diffProvider';
@@ -27,7 +29,7 @@ import { createReadTools } from './toolsFs';
 import { osName, resolveWorkspaceContext, today } from './workspace';
 
 type DisplayEntry =
-	| { kind: 'user'; text: string }
+	| { kind: 'user'; text: string; attachments?: ReadonlyArray<StoredAttachment>; hadSensitiveAttachment?: boolean }
 	| { kind: 'assistant'; text: string; id: string; blocks: MarkdownBlock[] }
 	| { kind: 'notice'; text: string }
 	| { kind: 'tool'; name: string; args: string; summary: string; isError: boolean };
@@ -68,6 +70,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 	private readonly diffProvider = new DiffContentProvider();
 	private readonly writer = new FileWriter();
 	private readonly commandRunner = new DesktopCommandRunner();
+	private readonly attachments = new AttachmentManager(() => this.postAttachments());
 	private firstWriteNoticed = false;
 	private firstCommandNoticed = false;
 	private lastRootPath: string | undefined;
@@ -103,10 +106,27 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.undo.clear();
 		this.guard.reset();
 		this.diffProvider.clear();
+		this.attachments.clearAll();
 		this.firstCommandNoticed = false;
 		this.post({ type: 'cleared' });
 		this.post({ type: 'undoState', canRevertAll: false });
 		this.postState();
+	}
+
+	async addCurrentFile(): Promise<void> {
+		await this.attachments.addCurrentFile();
+	}
+
+	async addSelection(): Promise<void> {
+		await this.attachments.addSelection();
+	}
+
+	async addFile(uri: vscode.Uri): Promise<void> {
+		await this.attachments.addFile(uri);
+	}
+
+	private postAttachments(): void {
+		this.post({ type: 'attachments', attachments: this.attachments.list() });
 	}
 
 	private handleViewDisposed(): void {
@@ -165,6 +185,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 			case 'newChat':
 				this.newChat();
 				break;
+			case 'addCurrentFile':
+				void this.addCurrentFile();
+				break;
+			case 'addSelection':
+				void this.addSelection();
+				break;
+			case 'removeAttachment':
+				this.attachments.remove(message.id);
+				break;
+			case 'togglePinAttachment':
+				this.attachments.togglePin(message.id);
+				break;
+			case 'refreshAttachment':
+				void this.attachments.refresh(message.id);
+				break;
 			case 'approvalResponse':
 				this.approvals.resolve(message.id, message.approved);
 				break;
@@ -204,6 +239,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		}
 		this.postHistory();
 		this.postState();
+		this.postAttachments();
 		this.post({ type: 'undoState', canRevertAll: !this.undo.empty });
 		this.notifyWorkspaceChanged();
 	}
@@ -218,6 +254,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		}
 		if (this.lastRootPath !== workspace.rootPath) {
 			this.lastRootPath = workspace.rootPath;
+			this.attachments.clearAll();
 			this.undo.clear();
 			this.guard.reset();
 			this.diffProvider.clear();
@@ -239,6 +276,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 			return;
 		}
 		this.noteProviderSwitch(active);
+
+		const attachments = this.attachments.forSend();
+		const userText = buildPromptWithAttachments(createBoundary(), text, attachments);
 
 		const workspace = resolveWorkspaceContext();
 		const generation = ++this.generation;
@@ -297,7 +337,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 			this.maybeNotice(`More than one folder is open. Tools only see '${workspace.rootName ?? 'the first folder'}'.`);
 		}
 
-		this.entries.push({ kind: 'user', text });
+		const attachmentMetadata: StoredAttachment[] = attachments.map(attachment => ({
+			path: attachment.path,
+			size: attachment.size,
+			...(attachment.sensitive ? { sensitive: true } : {})
+		}));
+		this.entries.push({
+			kind: 'user', text,
+			...(attachmentMetadata.length > 0 ? { attachments: attachmentMetadata } : {}),
+			...(attachments.some(attachment => attachment.sensitive) ? { hadSensitiveAttachment: true } : {})
+		});
+		this.attachments.clearAfterSend();
 		this.currentAssistant = undefined;
 		this.lastToolEntry = undefined;
 		this.postHistory();
@@ -312,7 +362,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 				model: active.model,
 				systemPrompt,
 				history: this.providerHistory,
-				userText: text,
+				userText,
 				tools,
 				toolSupport,
 				approvalBroker: this.approvals,
@@ -698,8 +748,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 	<button id="errorAction" type="button" hidden></button>
 </div>
 <footer id="composer">
+	<div id="attachments" class="attachments" hidden></div>
+	<div id="attach-actions">
+		<button id="attachFile" type="button">Add current file</button>
+		<button id="attachSelection" type="button">Add selection</button>
+	</div>
 	<textarea id="input" rows="2" placeholder="Ask the active model…"></textarea>
 	<div id="actions">
+		<button id="history" type="button">History</button>
 		<button id="send" type="button">Send</button>
 		<button id="stop" type="button" disabled>Stop</button>
 	</div>
