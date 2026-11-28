@@ -18,7 +18,10 @@
     "onCommand:quasi.chat.newChat",
     "onCommand:quasi.chat.addCurrentFile",
     "onCommand:quasi.chat.addSelection",
-    "onCommand:quasi.chat.addFile"
+    "onCommand:quasi.chat.addFile",
+    "onCommand:quasi.chat.history",
+    "onCommand:quasi.chat.deleteAllHistory",
+    "onCommand:quasi.chat.revealHistory"
   ],
   "contributes": {
     "configuration": {
@@ -65,6 +68,21 @@
       {
         "command": "quasi.chat.addFile",
         "title": "Quasi: Add File to Chat",
+        "category": "Quasi"
+      },
+      {
+        "command": "quasi.chat.history",
+        "title": "Quasi: Chat History",
+        "category": "Quasi"
+      },
+      {
+        "command": "quasi.chat.deleteAllHistory",
+        "title": "Quasi: Delete All Chat History",
+        "category": "Quasi"
+      },
+      {
+        "command": "quasi.chat.revealHistory",
+        "title": "Quasi: Reveal Chat History Folder",
         "category": "Quasi"
       }
     ],

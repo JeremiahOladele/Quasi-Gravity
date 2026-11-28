@@ -7,9 +7,15 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { DEFAULT_MAX_ITERATIONS, runAgentLoop } from '../core/agentLoop';
 import { buildPromptWithAttachments } from '../core/attachments';
+import {
+	ConversationRecordV1,
+	StoredProviderIdentity,
+	buildConversationRecord,
+	createConversationId
+} from '../core/history';
 import { InstructionFile, buildProjectNotesContext, instructionNotices } from '../core/instructions';
 import { MarkdownBlock, isAllowedLink, parseMarkdown } from '../core/markdown';
-import { StoredAttachment, dropEmptyAssistant } from '../core/messages';
+import { ConversationUsage, StoredAttachment, dropEmptyAssistant, toProviderMessages } from '../core/messages';
 import { ActiveProviderInfo, ChatMessage, ProvidersApiV1 } from '../core/providerApi';
 import { buildSystemPrompt } from '../core/prompt';
 import { parseWebviewToHost } from '../core/protocol';
@@ -18,7 +24,7 @@ import { CommandDisplayInfo, CommandResultInfo, createCommandTool } from '../cor
 import { BulkChangeGuard } from '../core/tools/bulkGuard';
 import { ToolDef, createBoundary } from '../core/tools/registry';
 import { UndoBook, planRevert } from '../core/tools/undo';
-import { readAllowedCommands, readUseProjectInstructions } from './agentSettings';
+import { readAllowedCommands, readSaveHistory, readUseProjectInstructions } from './agentSettings';
 import { AttachmentManager } from './attachments';
 import { WebviewApprovalBroker } from './approvals';
 import { DesktopCommandRunner } from './commandRunner';
@@ -27,15 +33,17 @@ import { AppliedChange, createEditTools } from './editTools';
 import { FileWriter, readCurrentText } from './fileWriter';
 import { loadProjectInstructions } from './instructions';
 import { PreviewProvider } from './preview';
+import { ConversationStore } from './storage';
 import { getProvidersApi } from './providerApi';
 import { createReadTools } from './toolsFs';
 import { osName, resolveWorkspaceContext, today } from './workspace';
 
 type DisplayEntry =
 	| { kind: 'user'; text: string; attachments?: ReadonlyArray<StoredAttachment>; hadSensitiveAttachment?: boolean }
-	| { kind: 'assistant'; text: string; id: string; blocks: MarkdownBlock[] }
+	| { kind: 'assistant'; text: string; id: string; blocks: MarkdownBlock[]; usage?: ConversationUsage }
 	| { kind: 'notice'; text: string }
-	| { kind: 'tool'; name: string; args: string; summary: string; isError: boolean };
+	| { kind: 'tool'; name: string; args: string; summary: string; isError: boolean; sensitive?: boolean }
+	| { kind: 'change'; id: string; path: string; summary: string; canRevert: boolean; diff?: string; diffTruncated?: boolean; undoUnavailable?: boolean };
 
 type AssistantEntry = Extract<DisplayEntry, { kind: 'assistant' }>;
 type ToolEntry = Extract<DisplayEntry, { kind: 'tool' }>;
@@ -75,14 +83,27 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 	private readonly commandRunner = new DesktopCommandRunner();
 	private readonly attachments = new AttachmentManager(() => this.postAttachments());
 	private readonly previews = new PreviewProvider();
+	private readonly store: ConversationStore;
 	private lastProjectContext: string | undefined;
+	private conversationId = createConversationId();
+	private conversationCreatedAt = new Date().toISOString();
+	private conversationTitle: string | undefined;
+	private lastStoredProvider: StoredProviderIdentity | undefined;
 	private firstWriteNoticed = false;
 	private firstCommandNoticed = false;
 	private lastRootPath: string | undefined;
 
-	constructor(private readonly extensionUri: vscode.Uri) {
+	constructor(context: vscode.ExtensionContext) {
+		this.extensionUri = context.extensionUri;
 		this.approvals = new WebviewApprovalBroker(message => this.post(message));
+		this.store = new ConversationStore(context, async () => {
+			await this.ensureApi();
+			const api = this.api;
+			return api ? (text: string) => api.redactForStorage(text) : undefined;
+		});
 	}
+
+	private readonly extensionUri: vscode.Uri;
 
 	resolveWebviewView(view: vscode.WebviewView): void {
 		this.view = view;
@@ -108,6 +129,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.currentAssistant = undefined;
 		this.lastToolEntry = undefined;
 		this.lastIdentity = undefined;
+		this.conversationId = createConversationId();
+		this.conversationCreatedAt = new Date().toISOString();
+		this.conversationTitle = undefined;
+		this.lastStoredProvider = undefined;
 		this.undo.clear();
 		this.guard.reset();
 		this.diffProvider.clear();
@@ -146,6 +171,189 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 			return;
 		}
 		await this.previews.open('Project-notes-sent', this.lastProjectContext);
+	}
+
+	async revealHistory(): Promise<void> {
+		await this.store.reveal();
+	}
+
+	async deleteAllHistory(): Promise<void> {
+		const confirmed = await vscode.window.showWarningMessage(
+			'Delete all saved chat history for this workspace? This cannot be undone.',
+			{ modal: true },
+			'Delete all'
+		);
+		if (confirmed !== 'Delete all') {
+			return;
+		}
+		await this.store.deleteAll();
+		this.newChat();
+		void vscode.window.showInformationMessage('Quasi: deleted all saved chat history for this workspace.');
+	}
+
+	async showHistory(): Promise<void> {
+		if (this.streaming) {
+			void vscode.window.showInformationMessage('Quasi: stop the current reply before opening history.');
+			return;
+		}
+		const records = await this.store.list();
+		if (records.length === 0) {
+			void vscode.window.showInformationMessage('Quasi: no saved chat history for this workspace. History is stored locally and is never synced or exported.');
+			return;
+		}
+		type HistoryItem = vscode.QuickPickItem & { historyId?: string; deleteAll?: boolean };
+		const items: HistoryItem[] = records.map(stored => ({
+			label: stored.record.title || 'Untitled chat',
+			description: `${stored.record.provider.providerName} · ${stored.record.provider.model}`,
+			detail: new Date(stored.record.updatedAt).toLocaleString(),
+			historyId: stored.record.id
+		}));
+		items.unshift({ label: 'Delete all chat history…', description: 'Stored locally in this workspace', deleteAll: true });
+		const picked = await vscode.window.showQuickPick(items, {
+			title: 'Quasi Chat History',
+			placeHolder: 'Stored locally in this workspace. Never synced or exported.'
+		});
+		if (!picked) {
+			return;
+		}
+		if (picked.deleteAll) {
+			await this.deleteAllHistory();
+			return;
+		}
+		if (!picked.historyId) {
+			return;
+		}
+		const record = await this.store.load(picked.historyId);
+		if (!record) {
+			void vscode.window.showWarningMessage('Quasi: that conversation could not be loaded.');
+			return;
+		}
+		const action = await vscode.window.showQuickPick(['Resume', 'Rename', 'Delete'], {
+			title: record.title,
+			placeHolder: 'Choose an action for this saved conversation.'
+		});
+		if (action === 'Resume') {
+			this.resumeConversation(record);
+		} else if (action === 'Rename') {
+			await this.renameConversation(record);
+		} else if (action === 'Delete') {
+			await this.deleteConversation(record);
+		}
+	}
+
+	private async renameConversation(record: ConversationRecordV1): Promise<void> {
+		const title = await vscode.window.showInputBox({
+			prompt: 'New conversation title',
+			value: record.title,
+			validateInput: value => {
+				const trimmed = value.trim();
+				if (trimmed.length === 0) {
+					return 'Enter a title.';
+				}
+				return trimmed.length > 80 ? 'Use 80 characters or fewer.' : undefined;
+			}
+		});
+		if (title === undefined) {
+			return;
+		}
+		const updated: ConversationRecordV1 = {
+			...record,
+			title: title.trim().slice(0, 80),
+			updatedAt: new Date().toISOString()
+		};
+		try {
+			await this.store.save(updated);
+		} catch {
+			void vscode.window.showWarningMessage('Quasi: could not rename the conversation.');
+			return;
+		}
+		if (record.id === this.conversationId) {
+			this.conversationTitle = updated.title;
+			this.postHistory();
+		}
+	}
+
+	private async deleteConversation(record: ConversationRecordV1): Promise<void> {
+		const confirmed = await vscode.window.showWarningMessage(
+			`Delete "${record.title}"? This cannot be undone.`,
+			{ modal: true },
+			'Delete'
+		);
+		if (confirmed !== 'Delete') {
+			return;
+		}
+		await this.store.delete(record.id);
+		if (record.id === this.conversationId) {
+			this.newChat();
+		}
+		void vscode.window.showInformationMessage('Quasi: deleted one saved conversation.');
+	}
+
+	private resumeConversation(record: ConversationRecordV1): void {
+		this.generation++;
+		this.stopInternal();
+		this.clearMarkdownTimer();
+		this.entries = record.entries.map(entry => {
+			if (entry.kind === 'assistant') {
+				return { ...entry, id: entry.id ?? `m-${++this.messageCounter}`, blocks: [...(entry.blocks ?? [])] };
+			}
+			return { ...entry };
+		});
+		this.providerHistory = toProviderMessages(record.entries);
+		this.currentAssistant = undefined;
+		this.lastToolEntry = undefined;
+		this.undo.clear();
+		this.guard.reset();
+		this.diffProvider.clear();
+		this.attachments.clearAll();
+		this.lastProjectContext = undefined;
+		this.lastIdentity = { kind: record.provider.kind, host: record.provider.host };
+		this.lastStoredProvider = record.provider;
+		this.conversationId = record.id;
+		this.conversationCreatedAt = record.createdAt;
+		this.conversationTitle = record.title;
+		const hasAttachments = record.entries.some(entry => entry.kind === 'user'
+			&& ((entry.attachments?.length ?? 0) > 0 || entry.hadSensitiveAttachment === true));
+		if (hasAttachments) {
+			this.entries.push({ kind: 'notice', text: 'Attachments from this saved conversation are not restored.' });
+		}
+		this.post({ type: 'cleared' });
+		this.postProjectInstructions([]);
+		this.post({ type: 'undoState', canRevertAll: false });
+		this.postHistory();
+		this.postState();
+		this.postAttachments();
+	}
+
+	private async persistConversation(): Promise<void> {
+		if (!readSaveHistory() || this.entries.length === 0) {
+			return;
+		}
+		let provider = this.lastStoredProvider;
+		if (!provider) {
+			const active = this.api?.getActive();
+			if (!active) {
+				return;
+			}
+			provider = storedProviderIdentity(active);
+		}
+		const record = buildConversationRecord({
+			id: this.conversationId,
+			...(this.conversationTitle !== undefined ? { title: this.conversationTitle } : {}),
+			createdAt: this.conversationCreatedAt,
+			updatedAt: new Date().toISOString(),
+			providerId: provider.providerId,
+			providerName: provider.providerName,
+			model: provider.model,
+			kind: provider.kind,
+			...(provider.host ? { host: provider.host } : {}),
+			entries: this.entries
+		});
+		try {
+			await this.store.save(record);
+		} catch {
+			this.post({ type: 'notice', text: 'Could not save chat history for this workspace.' });
+		}
 	}
 
 	private handleViewDisposed(): void {
@@ -221,6 +429,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 				break;
 			case 'previewInstructions':
 				void this.previewInstructions();
+				break;
+			case 'openHistory':
+				void this.showHistory();
 				break;
 			case 'approvalResponse':
 				this.approvals.resolve(message.id, message.approved);
@@ -299,6 +510,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 			return;
 		}
 		this.noteProviderSwitch(active);
+		this.lastStoredProvider = storedProviderIdentity(active);
 
 		const attachments = this.attachments.forSend();
 		const userText = buildPromptWithAttachments(createBoundary(), text, attachments);
@@ -453,6 +665,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 					}
 				}
 				this.postState();
+				await this.persistConversation();
 			}
 		}
 	}
@@ -580,6 +793,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
 	private onChange(change: AppliedChange): void {
 		this.diffProvider.remember(change.id, change.before, change.after, change.summary);
+		this.entries.push({
+			kind: 'change', id: change.id, path: change.path, summary: change.summary,
+			diff: change.diff, diffTruncated: change.diffTruncated, canRevert: change.canRevert
+		});
 		this.post({
 			type: 'change',
 			id: change.id,
@@ -679,6 +896,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.commandRunner.dispose();
 		this.diffProvider.dispose();
 		this.previews.dispose();
+		void this.persistConversation();
 	}
 
 	private stopInternal(): void {
@@ -817,6 +1035,17 @@ function providerIdentity(active: ActiveProviderInfo): ProviderIdentity {
 		host = undefined;
 	}
 	return { kind, host };
+}
+
+function storedProviderIdentity(active: ActiveProviderInfo): StoredProviderIdentity {
+	const identity = providerIdentity(active);
+	return {
+		providerId: active.providerId,
+		providerName: active.providerName,
+		model: active.model,
+		kind: identity.kind,
+		...(identity.host ? { host: identity.host } : {})
+	};
 }
 
 function prettyJson(text: string): string {

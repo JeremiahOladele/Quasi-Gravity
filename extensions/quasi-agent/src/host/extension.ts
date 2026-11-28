@@ -11,7 +11,7 @@ async function openChat(): Promise<void> {
 }
 
 export function activate(context: vscode.ExtensionContext): void {
-	const provider = new ChatViewProvider(context.extensionUri);
+	const provider = new ChatViewProvider(context);
 	context.subscriptions.push(
 		provider,
 		vscode.window.registerWebviewViewProvider('quasi.chat.view', provider, {
@@ -35,6 +35,12 @@ export function activate(context: vscode.ExtensionContext): void {
 				await provider.addCurrentFile();
 			}
 		}),
+		vscode.commands.registerCommand('quasi.chat.history', async () => {
+			await openChat();
+			await provider.showHistory();
+		}),
+		vscode.commands.registerCommand('quasi.chat.deleteAllHistory', () => provider.deleteAllHistory()),
+		vscode.commands.registerCommand('quasi.chat.revealHistory', () => provider.revealHistory()),
 		vscode.workspace.onDidGrantWorkspaceTrust(() => provider.notifyWorkspaceChanged()),
 		vscode.workspace.onDidChangeWorkspaceFolders(() => provider.notifyWorkspaceChanged())
 	);

@@ -258,6 +258,7 @@
 
 	function renderChange(change) {
 		const card = el('div', 'entry change');
+		const undoUnavailable = change.undoUnavailable === true;
 		const header = el('div', 'change-header');
 		const title = el('span', 'change-title');
 		title.textContent = change.summary || change.path;
@@ -269,25 +270,31 @@
 			note.textContent = 'Diff truncated. Open the full diff for details.';
 			card.appendChild(note);
 		}
-		const actions = el('div', 'change-actions');
-		const open = el('button');
-		open.type = 'button';
-		open.textContent = 'Open diff';
-		open.addEventListener('click', function () {
-			vscode.postMessage({ type: 'openDiff', id: change.id });
-		});
-		actions.appendChild(open);
-		let revert = null;
-		if (change.canRevert) {
-			revert = el('button');
-			revert.type = 'button';
-			revert.textContent = 'Revert';
-			revert.addEventListener('click', function () {
-				vscode.postMessage({ type: 'revertChange', id: change.id });
+		if (undoUnavailable) {
+			const note = el('div', 'change-note');
+			note.textContent = 'Undo unavailable: changes are kept in memory only for the current session.';
+			card.appendChild(note);
+		} else {
+			const actions = el('div', 'change-actions');
+			const open = el('button');
+			open.type = 'button';
+			open.textContent = 'Open diff';
+			open.addEventListener('click', function () {
+				vscode.postMessage({ type: 'openDiff', id: change.id });
 			});
-			actions.appendChild(revert);
+			actions.appendChild(open);
+			let revert = null;
+			if (change.canRevert) {
+				revert = el('button');
+				revert.type = 'button';
+				revert.textContent = 'Revert';
+				revert.addEventListener('click', function () {
+					vscode.postMessage({ type: 'revertChange', id: change.id });
+				});
+				actions.appendChild(revert);
+			}
+			card.appendChild(actions);
 		}
-		card.appendChild(actions);
 		const finish = function () {
 			card.classList.add('reverted');
 			open.disabled = true;
@@ -300,7 +307,9 @@
 				card.appendChild(status);
 			}
 		};
-		changeCards.set(change.id, finish);
+		if (!undoUnavailable) {
+			changeCards.set(change.id, finish);
+		}
 		messagesEl.appendChild(card);
 		scrollToBottom();
 	}
@@ -548,6 +557,8 @@
 			}
 			if (item.kind === 'tool') {
 				messagesEl.appendChild(createToolEntry(String(item.name || ''), String(item.args || ''), String(item.summary || ''), !!item.isError));
+			} else if (item.kind === 'change') {
+				renderChange(item);
 			} else if (item.kind === 'assistant' && typeof item.id === 'string' && item.id.length > 0 && isMarkdownBlocks(item.blocks)) {
 				const container = getAssistantContainer(item.id);
 				renderBlocks(item.blocks, container, item.id);

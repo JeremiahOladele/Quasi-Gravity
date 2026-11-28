@@ -154,6 +154,42 @@ export function parseWebviewToHost(raw: unknown): WebviewToHost | undefined {
 	}
 }
 
+function parseStoredAttachments(raw: unknown): Array<{ path: string; size: number }> | undefined {
+	if (raw === undefined) {
+		return undefined;
+	}
+	if (!Array.isArray(raw) || raw.length > 20) {
+		return undefined;
+	}
+	const attachments: Array<{ path: string; size: number }> = [];
+	for (const item of raw) {
+		if (!isObject(item) || typeof item.path !== 'string' || item.path.length === 0 || item.path.length > 500
+			|| typeof item.size !== 'number' || !Number.isFinite(item.size) || item.size < 0) {
+			return undefined;
+		}
+		attachments.push({ path: item.path, size: item.size });
+	}
+	return attachments;
+}
+
+function parseUsage(raw: unknown): { inputTokens?: number; outputTokens?: number } | undefined {
+	if (raw === undefined) {
+		return undefined;
+	}
+	if (!isObject(raw)) {
+		return undefined;
+	}
+	const inputTokens = typeof raw.inputTokens === 'number' && Number.isFinite(raw.inputTokens) && raw.inputTokens >= 0 ? raw.inputTokens : undefined;
+	const outputTokens = typeof raw.outputTokens === 'number' && Number.isFinite(raw.outputTokens) && raw.outputTokens >= 0 ? raw.outputTokens : undefined;
+	if (inputTokens === undefined && outputTokens === undefined) {
+		return undefined;
+	}
+	return {
+		...(inputTokens !== undefined ? { inputTokens } : {}),
+		...(outputTokens !== undefined ? { outputTokens } : {})
+	};
+}
+
 function parseEntry(raw: unknown): ConversationEntry | undefined {
 	if (!isObject(raw)) {
 		return undefined;
@@ -161,6 +197,27 @@ function parseEntry(raw: unknown): ConversationEntry | undefined {
 	if (raw.kind === 'tool') {
 		if (isBoundedString(raw.name) && isBoundedString(raw.args) && isBoundedString(raw.summary) && typeof raw.isError === 'boolean') {
 			return { kind: 'tool', name: raw.name, args: raw.args, summary: raw.summary, isError: raw.isError };
+		}
+		return undefined;
+	}
+	if (raw.kind === 'change') {
+		if (typeof raw.id === 'string' && raw.id.length > 0 && raw.id.length <= MAX_ID_LENGTH
+			&& typeof raw.path === 'string' && raw.path.length > 0 && raw.path.length <= 1000
+			&& isBoundedString(raw.summary)
+			&& typeof raw.canRevert === 'boolean') {
+			let diff: string | undefined;
+			if (raw.diff !== undefined) {
+				if (typeof raw.diff !== 'string' || raw.diff.length > MAX_DIFF_LENGTH) {
+					return undefined;
+				}
+				diff = raw.diff;
+			}
+			return {
+				kind: 'change', id: raw.id, path: raw.path, summary: raw.summary, canRevert: raw.canRevert,
+				...(diff !== undefined ? { diff } : {}),
+				...(typeof raw.diffTruncated === 'boolean' ? { diffTruncated: raw.diffTruncated } : {}),
+				...(raw.undoUnavailable === true ? { undoUnavailable: true } : {})
+			};
 		}
 		return undefined;
 	}
@@ -176,10 +233,25 @@ function parseEntry(raw: unknown): ConversationEntry | undefined {
 			}
 		}
 		const id = typeof raw.id === 'string' && raw.id.length > 0 && raw.id.length <= MAX_ID_LENGTH ? raw.id : undefined;
-		return { kind: 'assistant', text: raw.text, ...(id ? { id } : {}), ...(blocks ? { blocks } : {}) };
+		const usage = parseUsage(raw.usage);
+		return { kind: 'assistant', text: raw.text, ...(id ? { id } : {}), ...(blocks ? { blocks } : {}), ...(usage ? { usage } : {}) };
 	}
-	if (raw.kind === 'user' || raw.kind === 'notice') {
-		return { kind: raw.kind, text: raw.text };
+	if (raw.kind === 'user') {
+		const attachments = parseStoredAttachments(raw.attachments);
+		if (raw.attachments !== undefined && !attachments) {
+			return undefined;
+		}
+		if (raw.hadSensitiveAttachment !== undefined && typeof raw.hadSensitiveAttachment !== 'boolean') {
+			return undefined;
+		}
+		return {
+			kind: 'user', text: raw.text,
+			...(attachments && attachments.length > 0 ? { attachments } : {}),
+			...(raw.hadSensitiveAttachment === true ? { hadSensitiveAttachment: true } : {})
+		};
+	}
+	if (raw.kind === 'notice') {
+		return { kind: 'notice', text: raw.text };
 	}
 	return undefined;
 }

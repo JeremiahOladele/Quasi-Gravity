@@ -24,3 +24,9 @@ export function readUseProjectInstructions(): boolean {
 	const raw = vscode.workspace.getConfiguration('quasi').get<unknown>('agent.useProjectInstructions');
 	return typeof raw === 'boolean' ? raw : true;
 }
+
+/** Read `quasi.agent.saveHistory`; invalid values fall back to true. */
+export function readSaveHistory(): boolean {
+	const raw = vscode.workspace.getConfiguration('quasi').get<unknown>('agent.saveHistory');
+	return typeof raw === 'boolean' ? raw : true;
+}

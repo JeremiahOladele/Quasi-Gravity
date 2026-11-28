@@ -41,6 +41,8 @@ export interface ConversationRecordV1 {
 
 export interface BuildConversationInput {
 	readonly id: string;
+	/** Custom title from rename; derived from the first user message when absent. */
+	readonly title?: string;
 	readonly createdAt: string;
 	readonly updatedAt: string;
 	readonly providerId: string;
@@ -219,7 +221,7 @@ export function buildConversationRecord(input: BuildConversationInput, scrub: (t
 	return {
 		version: HISTORY_VERSION,
 		id: input.id,
-		title: scrub(titleFromEntries(input.entries)),
+		title: scrub(input.title ?? titleFromEntries(input.entries)),
 		createdAt: input.createdAt,
 		updatedAt: input.updatedAt,
 		provider: {

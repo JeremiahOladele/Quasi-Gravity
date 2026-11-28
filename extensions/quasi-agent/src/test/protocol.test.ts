@@ -228,3 +228,16 @@ describe('M5 project instruction frames', () => {
 		assert.strictEqual(parseHostToWebview({ type: 'projectInstructions', files: [{ name: 'x', size: -1, truncated: false }] }), undefined);
 	});
 });
+
+describe('M5 stored history entries', () => {
+	it('parses change cards, usage, and attachment metadata', () => {
+		const entries = [
+			{ kind: 'change', id: 'c1', path: 'src/a.ts', summary: 'Edited src/a.ts', canRevert: false, undoUnavailable: true },
+			{ kind: 'assistant', text: 'hi', usage: { inputTokens: 3, outputTokens: 2 } },
+			{ kind: 'user', text: 'see file', attachments: [{ path: 'src/a.ts', size: 12 }], hadSensitiveAttachment: true }
+		];
+		assert.deepStrictEqual(parseHostToWebview({ type: 'history', entries }), { type: 'history', entries });
+		assert.strictEqual(parseHostToWebview({ type: 'history', entries: [{ kind: 'change', id: 'c1' }] }), undefined);
+		assert.strictEqual(parseHostToWebview({ type: 'history', entries: [{ kind: 'user', text: 'x', attachments: [{ path: '', size: 1 }] }] }), undefined);
+	});
+});
