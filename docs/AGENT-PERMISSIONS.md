@@ -193,18 +193,36 @@ workspace-storage area used by extensions, under:
 ```
 
 The authoritative way to find it is **Quasi: Reveal Chat History Folder**.
-Typical parent locations are:
+Typical parent locations for a packaged build are:
 
-- Windows: `%APPDATA%\.quasi-gravity\User\workspaceStorage\...`
-- macOS: `~/Library/Application Support/.quasi-gravity/User/workspaceStorage/...`
-- Linux: `~/.config/.quasi-gravity/User/workspaceStorage/...` (or under
+- Windows: `%APPDATA%\Quasi-Gravity\User\workspaceStorage\...`
+- macOS: `~/Library/Application Support/Quasi-Gravity/User/workspaceStorage/...`
+- Linux: `~/.config/Quasi-Gravity/User/workspaceStorage/...` (or under
   `$XDG_CONFIG_HOME`)
+
+Development builds launched from sources use `code-oss-dev` instead of
+`Quasi-Gravity` (for example `~/.config/code-oss-dev/User/workspaceStorage/...`).
+Portable mode and `VSCODE_APPDATA` / `--user-data-dir` change the parent.
 
 Your app data directory may be included in system backups or a synced profile.
 History persists after uninstall unless you delete it. Use **Quasi: Delete All
 Chat History** (confirmation modal, Cancel default) or delete the files
 manually. Turning off `quasi.agent.saveHistory` stops new writes but does not
 delete existing history.
+
+To scan one conversation file for a value, use your normal search tool on the
+folder, for example:
+
+```bash
+grep -R -n --fixed-strings "YOUR-FAKE-SECRET" "<chat-history-folder>"
+```
+
+On Windows PowerShell:
+
+```powershell
+Get-ChildItem -Path "<chat-history-folder>" -Filter *.json |
+  Select-String -SimpleMatch "YOUR-FAKE-SECRET"
+```
 
 ## What is sent to the model provider
 

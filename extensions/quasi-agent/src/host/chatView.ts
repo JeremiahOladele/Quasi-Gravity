@@ -257,7 +257,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		}
 		const records = await this.store.list();
 		if (records.length === 0) {
-			void vscode.window.showInformationMessage('Quasi: no saved chat history for this workspace. History is stored locally and is never synced or exported.');
+			void vscode.window.showInformationMessage('Quasi: no saved chat history for this workspace. History is stored locally and is never synced or exported. Use "Quasi: Reveal Chat History Folder" to open it.');
 			return;
 		}
 		type HistoryItem = vscode.QuickPickItem & { historyId?: string; deleteAll?: boolean };
@@ -270,7 +270,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		items.unshift({ label: 'Delete all chat history…', description: 'Stored locally in this workspace', deleteAll: true });
 		const picked = await vscode.window.showQuickPick(items, {
 			title: 'Quasi Chat History',
-			placeHolder: 'Stored locally in this workspace. Never synced or exported.'
+			placeHolder: 'Stored locally in this workspace. Never synced or exported. Use Quasi: Reveal Chat History Folder to open it.'
 		});
 		if (!picked) {
 			return;

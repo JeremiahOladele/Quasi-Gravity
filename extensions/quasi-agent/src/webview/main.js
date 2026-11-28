@@ -842,6 +842,7 @@
 		attachmentsEl.hidden = attachmentList.length === 0;
 		for (const attachment of attachmentList) {
 			const chip = el('span', 'attachment-chip' + (attachment.sensitive ? ' attachment-sensitive' : ''));
+			chip.title = 'Snapshot taken ' + attachment.snapshotTime;
 			const label = el('span', 'attachment-label');
 			const location = attachment.startLine !== undefined && attachment.endLine !== undefined
 				? ' (lines ' + attachment.startLine + '-' + attachment.endLine + ')'
