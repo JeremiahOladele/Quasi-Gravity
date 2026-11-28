@@ -125,6 +125,23 @@ describe('runAgentLoop', () => {
 		assert.strictEqual(result.history.at(-1)?.role, 'assistant');
 	});
 
+	it('sends transient project context without keeping it in history', async () => {
+		const requests: ChatRequest[] = [];
+		const provider = fakeProvider([[{ type: 'text', text: 'ok' }, { type: 'done' }]], requests);
+		const recorder = makeRecorder();
+		const result = await runAgentLoop(buildOptions({
+			provider,
+			systemPrompt: 'fixed system prompt',
+			contextText: 'untrusted project notes',
+			callbacks: recorder.callbacks
+		}));
+		assert.strictEqual(requests[0].messages[0].role, 'system');
+		assert.strictEqual(requests[0].messages[0].content, 'fixed system prompt');
+		assert.strictEqual(requests[0].messages[1].role, 'user');
+		assert.strictEqual(requests[0].messages[1].content, 'untrusted project notes');
+		assert.ok(!result.history.some(message => message.content === 'untrusted project notes'));
+	});
+
 	it('executes a tool call and then answers', async () => {
 		const requests: ChatRequest[] = [];
 		const provider = fakeProvider([

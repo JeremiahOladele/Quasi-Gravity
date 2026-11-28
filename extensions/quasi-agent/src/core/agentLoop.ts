@@ -39,6 +39,8 @@ export interface AgentLoopOptions {
 	readonly provider: { chat(req: ChatRequest, signal?: AbortSignal): AsyncIterable<ChatChunk> };
 	readonly model: string;
 	readonly systemPrompt: string;
+	/** Transient user-role context (e.g. project notes); not kept in the returned history. */
+	readonly contextText?: string;
 	readonly history: ReadonlyArray<ChatMessage>;
 	readonly userText: string;
 	readonly tools: ReadonlyArray<ToolDef>;
@@ -229,9 +231,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 		let failure: ChatFailure | undefined;
 
 		try {
-			const requestMessages: ChatMessage[] = options.systemPrompt.length > 0
-				? [{ role: 'system', content: options.systemPrompt }, ...history]
-				: history;
+			const requestMessages: ChatMessage[] = [
+				...(options.systemPrompt.length > 0 ? [{ role: 'system' as const, content: options.systemPrompt }] : []),
+				...(options.contextText && options.contextText.length > 0 ? [{ role: 'user' as const, content: options.contextText }] : []),
+				...history
+			];
 			const request: ChatRequest = {
 				model: options.model,
 				messages: requestMessages,

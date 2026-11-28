@@ -7,6 +7,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { DEFAULT_MAX_ITERATIONS, runAgentLoop } from '../core/agentLoop';
 import { buildPromptWithAttachments } from '../core/attachments';
+import { InstructionFile, buildProjectNotesContext, instructionNotices } from '../core/instructions';
 import { MarkdownBlock, isAllowedLink, parseMarkdown } from '../core/markdown';
 import { StoredAttachment, dropEmptyAssistant } from '../core/messages';
 import { ActiveProviderInfo, ChatMessage, ProvidersApiV1 } from '../core/providerApi';
@@ -17,13 +18,15 @@ import { CommandDisplayInfo, CommandResultInfo, createCommandTool } from '../cor
 import { BulkChangeGuard } from '../core/tools/bulkGuard';
 import { ToolDef, createBoundary } from '../core/tools/registry';
 import { UndoBook, planRevert } from '../core/tools/undo';
-import { readAllowedCommands } from './agentSettings';
+import { readAllowedCommands, readUseProjectInstructions } from './agentSettings';
 import { AttachmentManager } from './attachments';
 import { WebviewApprovalBroker } from './approvals';
 import { DesktopCommandRunner } from './commandRunner';
 import { DiffContentProvider } from './diffProvider';
 import { AppliedChange, createEditTools } from './editTools';
 import { FileWriter, readCurrentText } from './fileWriter';
+import { loadProjectInstructions } from './instructions';
+import { PreviewProvider } from './preview';
 import { getProvidersApi } from './providerApi';
 import { createReadTools } from './toolsFs';
 import { osName, resolveWorkspaceContext, today } from './workspace';
@@ -71,6 +74,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 	private readonly writer = new FileWriter();
 	private readonly commandRunner = new DesktopCommandRunner();
 	private readonly attachments = new AttachmentManager(() => this.postAttachments());
+	private readonly previews = new PreviewProvider();
+	private lastProjectContext: string | undefined;
 	private firstWriteNoticed = false;
 	private firstCommandNoticed = false;
 	private lastRootPath: string | undefined;
@@ -107,8 +112,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.guard.reset();
 		this.diffProvider.clear();
 		this.attachments.clearAll();
+		this.lastProjectContext = undefined;
 		this.firstCommandNoticed = false;
 		this.post({ type: 'cleared' });
+		this.postProjectInstructions([]);
 		this.post({ type: 'undoState', canRevertAll: false });
 		this.postState();
 	}
@@ -127,6 +134,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
 	private postAttachments(): void {
 		this.post({ type: 'attachments', attachments: this.attachments.list() });
+	}
+
+	private postProjectInstructions(files: ReadonlyArray<InstructionFile>): void {
+		this.post({ type: 'projectInstructions', files: instructionNotices(files) });
+	}
+
+	private async previewInstructions(): Promise<void> {
+		if (!this.lastProjectContext) {
+			this.post({ type: 'notice', text: 'Project notes have not been loaded yet.' });
+			return;
+		}
+		await this.previews.open('Project-notes-sent', this.lastProjectContext);
 	}
 
 	private handleViewDisposed(): void {
@@ -200,6 +219,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 			case 'refreshAttachment':
 				void this.attachments.refresh(message.id);
 				break;
+			case 'previewInstructions':
+				void this.previewInstructions();
+				break;
 			case 'approvalResponse':
 				this.approvals.resolve(message.id, message.approved);
 				break;
@@ -240,6 +262,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.postHistory();
 		this.postState();
 		this.postAttachments();
+		this.postProjectInstructions([]);
 		this.post({ type: 'undoState', canRevertAll: !this.undo.empty });
 		this.notifyWorkspaceChanged();
 	}
@@ -281,6 +304,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		const userText = buildPromptWithAttachments(createBoundary(), text, attachments);
 
 		const workspace = resolveWorkspaceContext();
+		const instructionFiles: InstructionFile[] = workspace.rootUri && workspace.rootPath
+			? (await loadProjectInstructions(workspace.rootUri, workspace.rootPath, workspace.trusted, readUseProjectInstructions())).files
+			: [];
+		const contextText = buildProjectNotesContext(createBoundary(), instructionFiles);
+		this.lastProjectContext = contextText;
+		this.postProjectInstructions(instructionFiles);
 		const generation = ++this.generation;
 		const rootTools: ToolDef[] = workspace.rootUri ? [
 			...(workspace.capabilities.has('fs.read') ? createReadTools(workspace.rootUri) : []),
@@ -361,6 +390,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 				provider: active.provider,
 				model: active.model,
 				systemPrompt,
+				...(contextText ? { contextText } : {}),
 				history: this.providerHistory,
 				userText,
 				tools,
@@ -648,6 +678,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		this.clearMarkdownTimer();
 		this.commandRunner.dispose();
 		this.diffProvider.dispose();
+		this.previews.dispose();
 	}
 
 	private stopInternal(): void {
@@ -748,6 +779,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 	<button id="errorAction" type="button" hidden></button>
 </div>
 <footer id="composer">
+	<div id="instructions" class="instructions" hidden></div>
 	<div id="attachments" class="attachments" hidden></div>
 	<div id="attach-actions">
 		<button id="attachFile" type="button">Add current file</button>

@@ -18,3 +18,9 @@ export function readAllowedCommands(): ReadonlyArray<string> {
 	}
 	return normalizeAllowlist(raw);
 }
+
+/** Read `quasi.agent.useProjectInstructions`; invalid values fall back to true. */
+export function readUseProjectInstructions(): boolean {
+	const raw = vscode.workspace.getConfiguration('quasi').get<unknown>('agent.useProjectInstructions');
+	return typeof raw === 'boolean' ? raw : true;
+}

@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { AttachmentSummary, MAX_ATTACHMENTS } from './attachments';
+import { InstructionNoticeFile } from './instructions';
 import { MarkdownBlock, isAllowedLink, validateMarkdownBlocks } from './markdown';
 import { ConversationEntry } from './messages';
 
@@ -34,7 +35,8 @@ export type WebviewToHost =
 	| { readonly type: 'togglePinAttachment'; readonly id: string }
 	| { readonly type: 'refreshAttachment'; readonly id: string }
 	| { readonly type: 'openHistory' }
-	| { readonly type: 'continue' };
+	| { readonly type: 'continue' }
+	| { readonly type: 'previewInstructions' };
 
 /** Frames the host may send to the webview. Never carries raw errors or secrets. */
 export type HostToWebview =
@@ -55,6 +57,7 @@ export type HostToWebview =
 	| { readonly type: 'undoState'; readonly canRevertAll: boolean }
 	| { readonly type: 'notice'; readonly text: string }
 	| { readonly type: 'attachments'; readonly attachments: ReadonlyArray<AttachmentSummary> }
+	| { readonly type: 'projectInstructions'; readonly files: ReadonlyArray<InstructionNoticeFile> }
 	| { readonly type: 'cleared' }
 	| { readonly type: 'busy'; readonly value: boolean };
 
@@ -112,6 +115,7 @@ export function parseWebviewToHost(raw: unknown): WebviewToHost | undefined {
 		case 'addSelection':
 		case 'openHistory':
 		case 'continue':
+		case 'previewInstructions':
 			return { type: raw.type };
 		case 'send':
 			if (typeof raw.text !== 'string' || raw.text.length === 0 || raw.text.length > MAX_TEXT_LENGTH) {
@@ -226,6 +230,23 @@ function parseAttachments(raw: unknown): AttachmentSummary[] | undefined {
 		});
 	}
 	return attachments;
+}
+
+function parseInstructionFiles(raw: unknown): InstructionNoticeFile[] | undefined {
+	if (!Array.isArray(raw) || raw.length > 2) {
+		return undefined;
+	}
+	const files: InstructionNoticeFile[] = [];
+	for (const item of raw) {
+		if (!isObject(item)
+			|| typeof item.name !== 'string' || item.name.length === 0 || item.name.length > 200
+			|| typeof item.size !== 'number' || !Number.isFinite(item.size) || item.size < 0
+			|| typeof item.truncated !== 'boolean') {
+			return undefined;
+		}
+		files.push({ name: item.name, size: item.size, truncated: item.truncated });
+	}
+	return files;
 }
 
 export function parseHostToWebview(raw: unknown): HostToWebview | undefined {
@@ -373,6 +394,10 @@ export function parseHostToWebview(raw: unknown): HostToWebview | undefined {
 		case 'attachments': {
 			const attachments = parseAttachments(raw.attachments);
 			return attachments ? { type: 'attachments', attachments } : undefined;
+		}
+		case 'projectInstructions': {
+			const files = parseInstructionFiles(raw.files);
+			return files ? { type: 'projectInstructions', files } : undefined;
 		}
 		case 'cleared':
 			return { type: 'cleared' };

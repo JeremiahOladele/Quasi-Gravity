@@ -218,3 +218,13 @@ describe('M5 attachment protocol frames', () => {
 		assert.strictEqual(parseHostToWebview({ type: 'attachments', attachments: [{ ...attachment, startLine: 1 }] }), undefined);
 	});
 });
+
+describe('M5 project instruction frames', () => {
+	it('parses the preview request and loaded file notice', () => {
+		assert.deepStrictEqual(parseWebviewToHost({ type: 'previewInstructions' }), { type: 'previewInstructions' });
+		const files = [{ name: 'AGENTS.md', size: 12, truncated: false }];
+		assert.deepStrictEqual(parseHostToWebview({ type: 'projectInstructions', files }), { type: 'projectInstructions', files });
+		assert.strictEqual(parseHostToWebview({ type: 'projectInstructions', files: [{ name: '', size: 12, truncated: false }] }), undefined);
+		assert.strictEqual(parseHostToWebview({ type: 'projectInstructions', files: [{ name: 'x', size: -1, truncated: false }] }), undefined);
+	});
+});

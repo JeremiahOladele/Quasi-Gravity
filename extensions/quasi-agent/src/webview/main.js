@@ -11,6 +11,7 @@
 	const errorText = document.getElementById('errorText');
 	const errorAction = document.getElementById('errorAction');
 	const revertAllBtn = document.getElementById('revertAll');
+	const instructionsEl = document.getElementById('instructions');
 	const attachmentsEl = document.getElementById('attachments');
 	const attachFileBtn = document.getElementById('attachFile');
 	const attachSelectionBtn = document.getElementById('attachSelection');
@@ -163,6 +164,8 @@
 				return typeof message.text === 'string';
 			case 'attachments':
 				return isAttachments(message.attachments);
+			case 'projectInstructions':
+				return isInstructionFiles(message.files);
 			case 'cleared':
 				return true;
 			case 'busy':
@@ -182,6 +185,15 @@
 	function isStringArray(value) {
 		return Array.isArray(value) && value.every(function (entry) {
 			return typeof entry === 'string';
+		});
+	}
+
+	function isInstructionFiles(value) {
+		return Array.isArray(value) && value.length <= 2 && value.every(function (item) {
+			return item && typeof item === 'object'
+				&& typeof item.name === 'string' && item.name.length > 0
+				&& typeof item.size === 'number' && item.size >= 0
+				&& typeof item.truncated === 'boolean';
 		});
 	}
 
@@ -736,6 +748,23 @@
 		}
 	}
 
+	function renderInstructions(files) {
+		instructionsEl.textContent = '';
+		instructionsEl.hidden = !Array.isArray(files) || files.length === 0;
+		if (!Array.isArray(files) || files.length === 0) {
+			return;
+		}
+		const chip = el('button', 'instructions-chip');
+		chip.type = 'button';
+		chip.textContent = 'Project notes loaded: ' + files.map(function (file) {
+			return file.name + ' (' + formatBytes(file.size) + (file.truncated ? ', truncated' : '') + ')';
+		}).join(', ') + ' — preview what was sent';
+		chip.addEventListener('click', function () {
+			vscode.postMessage({ type: 'previewInstructions' });
+		});
+		instructionsEl.appendChild(chip);
+	}
+
 	function renderAttachments(attachments) {
 		attachmentList = Array.isArray(attachments) ? attachments : [];
 		attachmentsEl.textContent = '';
@@ -879,6 +908,9 @@
 			case 'attachments':
 				renderAttachments(message.attachments);
 				break;
+			case 'projectInstructions':
+				renderInstructions(message.files);
+				break;
 			case 'cleared':
 				renderEpoch++;
 				pendingMarkdown = null;
@@ -893,6 +925,7 @@
 				commandCards = new Map();
 				lastToolEl = null;
 				renderAttachments([]);
+				renderInstructions([]);
 				revertAllBtn.hidden = true;
 				clearError();
 				break;
