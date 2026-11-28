@@ -22,7 +22,9 @@ import { parseWebviewToHost } from '../core/protocol';
 import { toVisibleOutput } from '../core/tools/commandDisplay';
 import { CommandDisplayInfo, CommandResultInfo, createCommandTool } from '../core/tools/commandTool';
 import { BulkChangeGuard } from '../core/tools/bulkGuard';
+import { resolveSandboxPath } from '../core/tools/pathPolicy';
 import { ToolDef, createBoundary } from '../core/tools/registry';
+import { isSensitivePath } from '../core/tools/secretFiles';
 import { UndoBook, planRevert } from '../core/tools/undo';
 import { readAllowedCommands, readMaxIterations, readSaveHistory, readUseProjectInstructions } from './agentSettings';
 import { AttachmentManager } from './attachments';
@@ -804,7 +806,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 	private onToolCall(name: string, argsText: string): void {
 		this.flushMarkdown(this.currentAssistant);
 		this.currentAssistant = undefined;
-		const entry: ToolEntry = { kind: 'tool', name, args: prettyJson(argsText), summary: '', isError: false };
+		const entry: ToolEntry = {
+			kind: 'tool', name, args: prettyJson(argsText), summary: '', isError: false,
+			...(this.isSensitiveToolCall(name, argsText) ? { sensitive: true } : {})
+		};
 		this.entries.push(entry);
 		this.lastToolEntry = entry;
 		this.post({ type: 'toolCall', name, arguments: entry.args });
@@ -815,9 +820,33 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 		if (entry && entry.name === name) {
 			entry.summary = summary;
 			entry.isError = isError;
+			if (entry.sensitive && isError && summary === 'Denied by user.') {
+				entry.sensitive = false;
+			}
 		}
 		this.lastToolEntry = undefined;
 		this.post({ type: 'toolResult', name, summary, isError });
+	}
+
+	private isSensitiveToolCall(name: string, argsText: string): boolean {
+		if (name !== 'read_file') {
+			return false;
+		}
+		const rootPath = resolveWorkspaceContext().rootPath;
+		if (!rootPath) {
+			return false;
+		}
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(argsText.length > 0 ? argsText : '{}');
+		} catch {
+			return false;
+		}
+		if (!parsed || typeof parsed !== 'object' || typeof (parsed as { path?: unknown }).path !== 'string') {
+			return false;
+		}
+		const resolution = resolveSandboxPath(rootPath, (parsed as { path: string }).path);
+		return resolution.ok && isSensitivePath(resolution.relativePath ?? '');
 	}
 
 	private onCommandStart(info: CommandDisplayInfo): void {

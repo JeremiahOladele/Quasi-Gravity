@@ -89,6 +89,19 @@ describe('conversation history model', () => {
 		assert.ok(!text.includes('output body'));
 	});
 
+	it('strips edit and write file contents from tool arguments', () => {
+		const built = record([
+			{ kind: 'tool', name: 'edit_file', args: JSON.stringify({ path: 'src/a.ts', edits: [{ oldText: 'FILE SECRET', newText: 'other' }] }), summary: 'edited src/a.ts', isError: false },
+			{ kind: 'tool', name: 'write_file', args: JSON.stringify({ path: 'src/b.ts', content: 'FILE SECRET' }), summary: 'wrote src/b.ts', isError: false }
+		]);
+		const text = serializeConversation(built);
+		assert.ok(!text.includes('FILE SECRET'));
+		assert.ok(text.includes('src/a.ts'));
+		assert.ok(text.includes('src/b.ts'));
+		assert.ok(text.includes('editCount'));
+		assert.ok(text.includes('contentChars'));
+	});
+
 	it('never stores sensitive tool result bodies', () => {
 		const withBody = {
 			kind: 'tool',

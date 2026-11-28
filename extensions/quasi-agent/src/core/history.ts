@@ -144,11 +144,37 @@ function storedAttachments(entry: Extract<ConversationEntry, { kind: 'user' }>):
 	return { attachments, hadSensitive };
 }
 
+function storedToolArgs(name: string, args: string): string {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(args.length > 0 ? args : '{}');
+	} catch {
+		return scrubSecrets(safeText(args, MAX_STORED_ARGS_CHARS));
+	}
+	if (!isObject(parsed)) {
+		return scrubSecrets(safeText(args, MAX_STORED_ARGS_CHARS));
+	}
+	if (name === 'edit_file') {
+		return JSON.stringify({
+			path: scrubSecrets(safeText(parsed.path, 1000)),
+			editCount: Array.isArray(parsed.edits) ? parsed.edits.length : 0
+		});
+	}
+	if (name === 'write_file') {
+		return JSON.stringify({
+			path: scrubSecrets(safeText(parsed.path, 1000)),
+			contentChars: typeof parsed.content === 'string' ? parsed.content.length : 0
+		});
+	}
+	return scrubSecrets(safeText(args, MAX_STORED_ARGS_CHARS));
+}
+
 function storedToolEntry(entry: Extract<ConversationEntry, { kind: 'tool' }>): ConversationEntry {
+	const name = scrubSecrets(safeText(entry.name, 200));
 	return {
 		kind: 'tool',
-		name: scrubSecrets(safeText(entry.name, 200)),
-		args: scrubSecrets(safeText(entry.args, MAX_STORED_ARGS_CHARS)),
+		name,
+		args: storedToolArgs(name, entry.args),
 		summary: scrubSecrets(safeText(entry.summary, MAX_STORED_SUMMARY_CHARS)),
 		isError: entry.isError === true,
 		...(entry.sensitive ? { sensitive: true } : {})
