@@ -161,13 +161,18 @@ export function createBoundary(): string {
 }
 
 /**
- * Wrap a tool result in delimiters carrying a random per-request token. Any
- * occurrence of the token in the content is escaped so file contents cannot
+ * Wrap untrusted content in delimiters carrying a random per-request token.
+ * Any occurrence of the token in the content is escaped so file contents cannot
  * break out of the block.
  */
-export function wrapToolResult(token: string, name: string, content: string, isError: boolean): string {
-	const safeName = name.replace(/[^A-Za-z0-9_.-]/g, '');
+export function wrapUntrustedData(token: string, label: string, content: string, isError = false): string {
+	const safeName = label.replace(/[^A-Za-z0-9_.-]/g, '');
 	const safeContent = content.split(token).join('[boundary]');
 	const status = isError ? ' status="error"' : '';
 	return `<<<tool_result token="${token}" name="${safeName}"${status}>>>\n${safeContent}\n<<<end_tool_result token="${token}">>>`;
+}
+
+/** Wrap a tool result as clearly delimited untrusted data. */
+export function wrapToolResult(token: string, name: string, content: string, isError: boolean): string {
+	return wrapUntrustedData(token, name, content, isError);
 }

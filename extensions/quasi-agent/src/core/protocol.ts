@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { AttachmentSummary, MAX_ATTACHMENTS } from './attachments';
 import { MarkdownBlock, isAllowedLink, validateMarkdownBlocks } from './markdown';
 import { ConversationEntry } from './messages';
 
@@ -26,7 +27,14 @@ export type WebviewToHost =
 	| { readonly type: 'openLink'; readonly url: string }
 	| { readonly type: 'openDiff'; readonly id: string }
 	| { readonly type: 'revertChange'; readonly id: string }
-	| { readonly type: 'revertAll' };
+	| { readonly type: 'revertAll' }
+	| { readonly type: 'addCurrentFile' }
+	| { readonly type: 'addSelection' }
+	| { readonly type: 'removeAttachment'; readonly id: string }
+	| { readonly type: 'togglePinAttachment'; readonly id: string }
+	| { readonly type: 'refreshAttachment'; readonly id: string }
+	| { readonly type: 'openHistory' }
+	| { readonly type: 'continue' };
 
 /** Frames the host may send to the webview. Never carries raw errors or secrets. */
 export type HostToWebview =
@@ -46,6 +54,7 @@ export type HostToWebview =
 	| { readonly type: 'changesReverted' }
 	| { readonly type: 'undoState'; readonly canRevertAll: boolean }
 	| { readonly type: 'notice'; readonly text: string }
+	| { readonly type: 'attachments'; readonly attachments: ReadonlyArray<AttachmentSummary> }
 	| { readonly type: 'cleared' }
 	| { readonly type: 'busy'; readonly value: boolean };
 
@@ -99,6 +108,10 @@ export function parseWebviewToHost(raw: unknown): WebviewToHost | undefined {
 		case 'newChat':
 		case 'addProvider':
 		case 'setApiKey':
+		case 'addCurrentFile':
+		case 'addSelection':
+		case 'openHistory':
+		case 'continue':
 			return { type: raw.type };
 		case 'send':
 			if (typeof raw.text !== 'string' || raw.text.length === 0 || raw.text.length > MAX_TEXT_LENGTH) {
@@ -121,6 +134,9 @@ export function parseWebviewToHost(raw: unknown): WebviewToHost | undefined {
 				return { type: 'openLink', url: raw.url.trim() };
 			}
 			return undefined;
+		case 'removeAttachment':
+		case 'togglePinAttachment':
+		case 'refreshAttachment':
 		case 'openDiff':
 		case 'revertChange':
 			if (typeof raw.id === 'string' && raw.id.length > 0 && raw.id.length <= MAX_ID_LENGTH) {
@@ -177,6 +193,39 @@ function parseEntries(raw: unknown): ConversationEntry[] | undefined {
 		entries.push(entry);
 	}
 	return entries;
+}
+
+function parseAttachments(raw: unknown): AttachmentSummary[] | undefined {
+	if (!Array.isArray(raw) || raw.length > MAX_ATTACHMENTS) {
+		return undefined;
+	}
+	const attachments: AttachmentSummary[] = [];
+	for (const item of raw) {
+		if (!isObject(item)
+			|| typeof item.id !== 'string' || item.id.length === 0 || item.id.length > MAX_ID_LENGTH
+			|| typeof item.path !== 'string' || item.path.length === 0 || item.path.length > 500
+			|| typeof item.size !== 'number' || !Number.isFinite(item.size) || item.size < 0
+			|| typeof item.snapshotTime !== 'string' || item.snapshotTime.length > 50
+			|| typeof item.sensitive !== 'boolean'
+			|| typeof item.truncated !== 'boolean'
+			|| typeof item.pinned !== 'boolean') {
+			return undefined;
+		}
+		const startLine = item.startLine === undefined ? undefined : item.startLine;
+		const endLine = item.endLine === undefined ? undefined : item.endLine;
+		if ((startLine !== undefined && (typeof startLine !== 'number' || !Number.isInteger(startLine) || startLine < 1))
+			|| (endLine !== undefined && (typeof endLine !== 'number' || !Number.isInteger(endLine) || endLine < 1))
+			|| ((startLine === undefined) !== (endLine === undefined))) {
+			return undefined;
+		}
+		attachments.push({
+			id: item.id, path: item.path, size: item.size,
+			...(startLine !== undefined ? { startLine, endLine } : {}),
+			snapshotTime: item.snapshotTime,
+			sensitive: item.sensitive, truncated: item.truncated, pinned: item.pinned
+		});
+	}
+	return attachments;
 }
 
 export function parseHostToWebview(raw: unknown): HostToWebview | undefined {
@@ -321,6 +370,10 @@ export function parseHostToWebview(raw: unknown): HostToWebview | undefined {
 			return undefined;
 		case 'notice':
 			return isBoundedString(raw.text) ? { type: 'notice', text: raw.text } : undefined;
+		case 'attachments': {
+			const attachments = parseAttachments(raw.attachments);
+			return attachments ? { type: 'attachments', attachments } : undefined;
+		}
 		case 'cleared':
 			return { type: 'cleared' };
 		case 'busy':

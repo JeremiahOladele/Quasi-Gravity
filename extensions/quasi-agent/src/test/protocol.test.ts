@@ -195,3 +195,26 @@ describe('M4 command protocol frames', () => {
 		assert.strictEqual(parseHostToWebview({ ...result, cancelled: 'no' }), undefined);
 	});
 });
+
+describe('M5 attachment protocol frames', () => {
+	it('accepts attachment actions from the webview', () => {
+		for (const type of ['addCurrentFile', 'addSelection', 'openHistory', 'continue']) {
+			assert.deepStrictEqual(parseWebviewToHost({ type }), { type });
+		}
+		for (const type of ['removeAttachment', 'togglePinAttachment', 'refreshAttachment']) {
+			assert.deepStrictEqual(parseWebviewToHost({ type, id: 'a1' }), { type, id: 'a1' });
+			assert.strictEqual(parseWebviewToHost({ type, id: '' }), undefined);
+		}
+	});
+
+	it('parses attachment chip metadata and rejects malformed frames', () => {
+		const attachment = {
+			id: 'a1', path: 'src/a.ts', size: 12, snapshotTime: '2026-01-01T00:00:00.000Z',
+			sensitive: false, truncated: false, pinned: true
+		};
+		assert.deepStrictEqual(parseHostToWebview({ type: 'attachments', attachments: [attachment] }), { type: 'attachments', attachments: [attachment] });
+		assert.strictEqual(parseHostToWebview({ type: 'attachments', attachments: [{ ...attachment, path: '' }] }), undefined);
+		assert.strictEqual(parseHostToWebview({ type: 'attachments', attachments: [{ ...attachment, size: -1 }] }), undefined);
+		assert.strictEqual(parseHostToWebview({ type: 'attachments', attachments: [{ ...attachment, startLine: 1 }] }), undefined);
+	});
+});
