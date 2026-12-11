@@ -13183,6 +13183,33 @@ suite('CopilotAgentSession', () => {
 			});
 		});
 
+		test('uses the raw MCP tool name from the permission prompt instead of the runtime name', async () => {
+			const { session, runtime, waitForSignal } = await createAgentSession(disposables);
+			const request = {
+				kind: 'mcp',
+				toolCallId: 'tc-mcp',
+				serverName: 'shadertoy',
+				toolName: 'shadertoy-render-shadertoy',
+				toolTitle: 'ShaderToy Renderer',
+				readOnly: false,
+			} as const;
+			const pending = runtime.handlePermissionRequest(request, {
+				sessionId: session.sessionId,
+				promptRequest: { ...request, toolName: 'render-shadertoy' },
+			});
+			const signal = await waitForSignal(s => s.kind === 'pending_confirmation' && s.state.toolCallId === request.toolCallId);
+			session.respondToPermissionRequest(request.toolCallId, true);
+			await pending;
+
+			assert.deepStrictEqual(signal.kind === 'pending_confirmation' ? {
+				mcpServerName: signal.mcpServerName,
+				mcpToolName: signal.mcpToolName,
+			} : undefined, {
+				mcpServerName: 'shadertoy',
+				mcpToolName: 'render-shadertoy',
+			});
+		});
+
 		test('an Assisted judge that requires approval outranks the runtime approve recommendation', async () => {
 			const { session, runtime, waitForSignal } = await createAgentSession(disposables, {
 				configValues: { [SessionConfigKey.AutoApprove]: 'assisted' },
@@ -29816,6 +29843,31 @@ Use the attached image as context.
 				{ id: 'client', contract: undefined },
 				{ id: 'mcp', contract: undefined },
 			]);
+		});
+
+		test('reports whether a completed native view call named a file or a directory', async () => {
+			const { session, mockSession, signals, waitForSignal } = await createAgentSession(disposables);
+			session.resetTurnState('turn-view');
+			const views: Record<string, { readonly viewType?: string; readonly success?: boolean; readonly mcpServerName?: string }> = {
+				file: { viewType: 'file' },
+				image: { viewType: 'image' },
+				directory: { viewType: 'directory' },
+				failed: { viewType: 'file', success: false },
+				unreported: {},
+				mcp: { viewType: 'file', mcpServerName: 'server' },
+			};
+			for (const [toolCallId, { viewType, success = true, mcpServerName }] of Object.entries(views)) {
+				mockSession.fire('tool.execution_start', { toolCallId, toolName: 'view', arguments: { path: `/workspace/${toolCallId}` }, mcpServerName });
+				mockSession.fire('tool.execution_complete', {
+					toolCallId, success, toolTelemetry: viewType ? { properties: { viewType } } : undefined,
+					...(success ? { result: { content: 'Contents' } } : { error: { message: 'Path does not exist' } }),
+				});
+				await waitForSignal(signal => signal.kind === 'action' && signal.action.type === ActionType.ChatToolCallComplete && signal.action.toolCallId === toolCallId);
+			}
+			assert.deepStrictEqual(Object.fromEntries(getActions(signals).flatMap(action =>
+				action.type === ActionType.ChatToolCallComplete ? [[action.toolCallId, readToolCallMeta(action)['vscode.viewedResourceType']]] : [])), {
+				file: 'file', image: 'file', directory: 'directory', failed: undefined, unreported: undefined, mcp: undefined,
+			});
 		});
 
 		test('permission before a held client-tool start retains the owning client', async () => {
